@@ -74,6 +74,25 @@ def test_hard_wrapped_plain_text_filing():
     assert s and (s[0].amount, s[0].pay_date) == (0.21, "2020-04-14")
 
 
+def test_lessons_from_review_queue():
+    # both found where the LLM beat the rules on a real filing
+    s = one("The Board expects that the first quarter 2020 interim dividend will be $0.47 per share.", "UK")
+    assert s.status == "forecast"
+    assert not [x for x in extract("Shell has delivered on commitments, cancelling the Scrip Dividend Programme.", "UK")
+                if x.status == "cancelled"]
+
+
+def test_japan_resolution_table():
+    # shape of a Japanese earnings report (flattened table): actual row, then a scheduled row
+    text = ("(1) Cash dividends Type of Total cash Dividends Resolutions Record date Effective date shares dividends per share "
+            "Common 652,446 million yen 50.0 yen March 31, 2025 May 26, 2025 on May 8, 2025 "
+            "(2) Dividends whose record date falls in the year ending March 31, 2027 Scheduled to be Type of Total cash Dividends "
+            "Record date Effective date resolved shares dividends per share Common 651,697 million yen 50.0 yen March 31, 2026 May 26, 2026")
+    out = [s for s in extract(text, "JP") if s.currency == "JPY"]
+    assert [(s.status, s.record_date, s.pay_date) for s in out] == [
+        ("declared", "2025-03-31", "2025-05-26"), ("proposed", "2026-03-31", "2026-05-26")]
+
+
 def test_dates():
     assert [d for _, d in find_dates("March 31, 2025 and 1 April 2025 and 2025-04-02")] == ["2025-03-31", "2025-04-01", "2025-04-02"]
 

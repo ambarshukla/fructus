@@ -52,7 +52,8 @@ STATUS_RULES = [  # first match wins, most specific first
     ("cancelled", re.compile(r"(?:\b(cancel\w*|withdr[ae]w\w*|rescind\w*)\b.{0,80}dividend|dividend.{0,80}\b(cancel\w*|withdrawn|rescinded)\b"
                              r"|will not (?:be )?pa(?:y|id).{0,40}dividend|not to pay.{0,40}dividend|decision not to pay)", re.I)),
     ("suspended", re.compile(r"suspen(?:d|sion)\w*.{0,60}dividend|dividend.{0,60}suspen(?:d|sion)", re.I)),
-    ("forecast", re.compile(r"\b(forecast|outlook|expects? to (?:pay|declare)|guidance|plans? to pay|intends? to pay|projected)", re.I)),
+    ("forecast", re.compile(r"\b(forecast|outlook|expects? to (?:pay|declare)|expects? that .{0,80}dividend.{0,60}will be|"
+                            r"guidance|plans? to pay|intends? to pay|projected)", re.I)),
     ("proposed", re.compile(r"\b(propos|recommend)", re.I)),
     ("approved", re.compile(r"\bapprov", re.I)),
     ("declared", re.compile(r"\b(declar|announc|authori[sz]|resolv|determin|set the|board .{0,40} (?:raise|increase)|will pay|to be paid|payable)", re.I)),
@@ -68,6 +69,8 @@ KIND_RULES = [
 NOISE = re.compile(r"prefer(?:ence|red)\s+(?:share|stock)|depositary\s+(?:share|receipt)s?\s*,?\s*(?:each\s+)?represent|"
                    r"\bfee\b|dividend equivalent|dividend reinvestment plan|stock dividend|dividend of .{0,30}shares of|"
                    r"tax credit|withholding|non-cumulative|\bnotes?\b due|coupon", re.I)
+
+SCRIP_PROGRAMME = re.compile(r"scrip dividend (?:programme|program|scheme|alternative)|scrip programme", re.I)
 
 ROLE_RULES = [
     ("ex_date", re.compile(r"ex[- ]?(?:dividend|date|distribution|rights)", re.I)),
@@ -216,10 +219,35 @@ def classify(rules, s: str, default: str) -> str:
     return default
 
 
+_D = r"((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4})"
+JP_TABLE = re.compile(r"Common\s+[\d,.]+\s+(?:million|billion)\s+yen\s+([\d,]+(?:\.\d+)?)\s+yen\s+" + _D + r"\s+" + _D, re.I)
+
+
+def extract_jp_tables(text: str) -> list[Statement]:
+    """Japanese earnings reports list dividends in a table: type, total, per share, record date,
+    effective (pay) date, and the board meeting that resolved it. Rows under 'Scheduled to be
+    resolved' are not yet decided, even though the record date may already have passed."""
+    flat = re.sub(r"\s+", " ", text)
+    out = []
+    for m in JP_TABLE.finditer(flat):
+        before = flat[max(0, m.start() - 250): m.start()]
+        # flattened table headers interleave: "Scheduled to be Type of ... Effective date resolved"
+        scheduled = re.search(r"scheduled to be", before, re.I) is not None
+        dates = [find_dates(m.group(i)) for i in (2, 3)]
+        if not all(dates):
+            continue
+        record, pay = dates[0][0][1], dates[1][0][1]
+        kind = "interim" if record[5:7] in ("09", "06", "12") else "final"
+        out.append(Statement(kind=kind, status="proposed" if scheduled else "declared", amount=float(m.group(1).replace(",", "")),
+                             currency="JPY", unit="per_share", record_date=record, pay_date=pay,
+                             quote=flat[max(0, m.start() - 160): m.end() + 60][:600], confidence=0.9))
+    return out
+
+
 def extract(text: str, market: str = "US") -> list[Statement]:
     sents = split_sentences(text)
-    out: list[Statement] = []
-    seen = set()
+    out: list[Statement] = extract_jp_tables(text) if market == "JP" else []
+    seen = {(s.kind, s.amount, s.currency, s.pay_date, s.record_date, s.status) for s in out}
     for i, s in enumerate(sents):
         if not re.search(r"dividend|distribution", s, re.I) or len(s) > 1500:
             continue
@@ -227,6 +255,8 @@ def extract(text: str, market: str = "US") -> list[Statement]:
             continue
         amounts = [a for a in find_amounts(s) if a[3] == "per_share"]  # per-ADS amounts restate the same dividend
         status = classify(STATUS_RULES, s, "mention")
+        if status == "cancelled" and SCRIP_PROGRAMME.search(s):
+            status = "mention"  # ending a scrip (shares-instead-of-cash) programme is not cancelling a dividend
         if status == "mention" and i > 0 and classify(STATUS_RULES[:2], sents[i - 1], "") and amounts:
             # "The Board has cancelled the fourth interim dividend." / "That dividend of $0.21 ... was scheduled ..."
             status = classify(STATUS_RULES[:2], sents[i - 1], "mention")

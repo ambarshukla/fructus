@@ -86,6 +86,11 @@ api(`/api/companies/${ticker}`).then((d) => {
     }, 120);
   };
   $("#reset").onclick = () => { slider.value = span; slider.oninput(); };
+  const qa = new URLSearchParams(location.search).get("as_of");   // deep link: /company/HSBC?as_of=2020-03-15
+  if (qa && /^\d{4}-\d{2}-\d{2}$/.test(qa)) {
+    slider.value = Math.max(0, Math.min(span, Math.round((toD(qa) - range.lo) / DAY)));
+    slider.oninput();
+  }
   $("#adj").checked = !!(c.splits && c.splits.length);
   $("#adj").onchange = render;
   const reg = d.events.filter((e) => e.amount != null && e.kind !== "special").map((e) => e.amount);

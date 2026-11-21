@@ -71,9 +71,10 @@ def snippet(text: str, limit: int = 3500) -> str:
 
 
 def ask(text: str, model: str = OLLAMA_MODEL) -> list[dict]:
-    r = httpx.post(f"{OLLAMA_URL}/api/generate", timeout=600, json={
+    # num_predict caps output: a small model can loop on JSON and never stop
+    r = httpx.post(f"{OLLAMA_URL}/api/generate", timeout=300, json={
         "model": model, "prompt": PROMPT + text, "format": "json", "stream": False,
-        "options": {"temperature": 0, "num_ctx": 8192}})
+        "options": {"temperature": 0, "num_ctx": 8192, "num_predict": 600}})
     r.raise_for_status()
     try:
         data = json.loads(r.json()["response"])

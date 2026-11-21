@@ -45,6 +45,7 @@ Promise.all([api("/api/markets"), api("/api/companies")]).then(([ms, cos]) => {
         <h3>Ex-date rule history</h3>
         <table><tr><th>From</th><th>To</th><th>Rule</th></tr>${m.ex_date_rule.map((r) => `<tr><td class="mono">${r.from}</td><td class="mono">${r.to ?? "now"}</td><td>${esc(r.rule)}</td></tr>`).join("")}</table>
         <h3>Things that trip people up</h3><ul>${m.quirks.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>
+        ${m.evidence ? `<h3>Evidence from filings</h3><ul>${m.evidence.map((e) => `<li><b>${esc(e.filing)}:</b> ${esc(e.says)}</li>`).join("")}</ul>` : ""}
         <div class="muted" style="font-size:12px">Sources to check: ${m.sources.map(esc).join("; ")}</div>
       </div>`;
   }).join("");

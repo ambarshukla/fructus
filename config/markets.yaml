@@ -97,5 +97,10 @@ markets:
     amount_known_before_ex: "since 2023, if the company adopted the reform"
     quirks:
       - "Before the reform investors bought the right to a year-end dividend without knowing the amount (as in Japan)."
-    sources: ["Financial Services Commission dividend-procedure reform (Jan 2023)", "Commercial Act amendments"]
-    status: unverified
+      - "Two steps, seen in KB Financial's 6-Ks: annual dividends first (articles amended so the record date can follow the AGM decision); quarterly dividends only after Article 165-12 of the Capital Markets Act was amended on 21 Jan 2025."
+      - "KB, 24 Apr 2025: board declares KRW 912 per share; record date 12 May 2025. The amount is known before the record date."
+    evidence:
+      - {filing: "KB Financial 6-K, 11 Mar 2025", says: "Article 165-12 amended on 21 Jan 2025 to let the board set quarterly record dates; company plans to amend its articles"}
+      - {filing: "KB Financial 6-K, 14 Mar 2025", says: "articles allow the annual record date to be set after the amount is determined; not yet for quarterly"}
+    sources: ["Financial Services Commission dividend-procedure reform (Jan 2023)", "Financial Investment Services and Capital Markets Act Art. 165-12 (amended 21 Jan 2025)"]
+    status: "partly verified (from issuer filings)"
