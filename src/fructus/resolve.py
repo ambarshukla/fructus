@@ -193,8 +193,9 @@ def resolve_ticker(con, c: dict) -> int:
                    and any(abs(days(fd, v["known_at"])) <= 120 for v in ev["versions"])
                    and (s["amount"] is None or ev["amount"] is None or abs(ev["amount"] - s["amount"]) < 1e-9)]
         # (b) the most recent unpaid event announced before this filing (same amount if one is given)
+        # a dividend can't be newly cancelled after its pay date (3 days' grace for filing lag)
         pending = [ev for ev in events if ev["kind"] != "policy" and ev["first_seen"] <= fd and ev["status"] != "cancelled"
-                   and (ev["pay_date"] is None or days(ev["pay_date"], fd) >= -45)
+                   and (ev["pay_date"] is None or days(ev["pay_date"], fd) >= -3)
                    and (s["amount"] is None or (ev["amount"] is not None and abs(ev["amount"] - s["amount"]) < 1e-9))]
         target = (already or None) and already[-1]
         if s["status"] == "suspended":

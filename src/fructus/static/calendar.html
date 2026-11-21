@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fructus · dividend calendar</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/common.js"></script>
+<style>
+  .month { display: grid; grid-template-columns: repeat(7, minmax(120px, 1fr)); gap: 1px; background: var(--border);
+    border: 1px solid var(--border); border-radius: 8px; overflow: hidden; min-width: 860px; }
+  .month .dow { background: var(--surface-2); color: var(--text-secondary); font-size: 12px; font-weight: 600; padding: 6px 8px; }
+  .day { background: var(--surface-1); min-height: 104px; padding: 4px 6px 6px; }
+  .day.out { background: var(--bg); }
+  .day.today { box-shadow: inset 0 0 0 2px var(--accent); }
+  .day .n { font-size: 12px; color: var(--text-muted); margin-bottom: 2px; }
+  .day.wknd { background: color-mix(in srgb, var(--surface-1) 85%, var(--bg)); }
+  .it { display: block; font-size: 11.5px; line-height: 1.35; padding: 1px 4px; margin: 1px 0; border-radius: 3px;
+    border-left: 3px solid var(--series-1); background: var(--surface-2); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .it:hover { text-decoration: none; outline: 1px solid var(--accent); }
+  .it .w { display: inline-block; min-width: 30px; color: var(--text-muted); font-size: 10.5px; text-transform: uppercase; }
+  .it.announced { background: transparent; border-left-style: dotted; }
+  .it.cancelled .a { text-decoration: line-through; color: var(--critical); }
+  .it.derived .w { font-style: italic; }
+  .filters select, .filters input { font: inherit; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+</style>
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <h1>Dividend calendar</h1>
+  <p class="sub">Every milestone the filings give, on its day: when a dividend was <b>announced</b>, its <b>ex</b>-date
+    (italic when derived from the market rule rather than published), <b>record</b> date and <b>pay</b> date. All companies, any month.</p>
+  <div class="controls filters">
+    <button id="prev">←</button><input type="month" id="m"><button id="next">→</button><button id="today">This month</button>
+    <select id="market"><option value="">All markets</option></select>
+    <label><input type="checkbox" id="showann" checked> announcements</label>
+    <span class="muted" id="count"></span>
+  </div>
+  <div class="legend">
+    <span><span class="dot" style="background:var(--series-1)"></span>regular / interim / final</span>
+    <span><span class="dot" style="background:var(--series-2)"></span>special</span>
+    <span><span class="dot" style="background:var(--series-3)"></span>variable</span>
+    <span style="color:var(--critical)">struck through = cancelled</span>
+  </div>
+  <div style="overflow-x:auto"><div class="month" id="grid"></div></div>
+  <div id="foot"></div>
+</main>
+<script>
+$("#nav").innerHTML = nav("/calendar");
+$("#foot").innerHTML = FOOTER;
+Object.entries(MARKET_NAME).forEach(([k, v]) => $("#market").insertAdjacentHTML("beforeend", `<option value="${k}">${v}</option>`));
+const pad = (n) => String(n).padStart(2, "0");
+const now = new Date();
+const q = new URLSearchParams(location.search);
+$("#m").value = /^\d{4}-\d{2}$/.test(q.get("month") || "") ? q.get("month") : `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;
+$("#market").value = q.get("market") || "";
+
+function shift(n) {
+  const [y, m] = $("#m").value.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + n, 1));
+  $("#m").value = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
+  load();
+}
+$("#prev").onclick = () => shift(-1);
+$("#next").onclick = () => shift(1);
+$("#today").onclick = () => { $("#m").value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}`; load(); };
+$("#m").onchange = $("#market").onchange = $("#showann").onchange = load;
+
+function load() {
+  const month = $("#m").value, market = $("#market").value;
+  history.replaceState(null, "", `?month=${month}${market ? "&market=" + market : ""}`);
+  api(`/api/calendar?month=${month}${market ? "&market=" + market : ""}`).then((items) => {
+    if (!$("#showann").checked) items = items.filter((i) => i.what !== "announced");
+    $("#count").textContent = `${items.length} milestone(s)`;
+    const byDay = {};
+    items.forEach((i) => (byDay[i.date] ??= []).push(i));
+    const [y, m] = month.split("-").map(Number);
+    const first = new Date(Date.UTC(y, m - 1, 1));
+    const startDow = (first.getUTCDay() + 6) % 7;            // Monday = 0
+    const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const todayIso = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    let h = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div class="dow">${d}</div>`).join("");
+    for (let i = 0; i < startDow; i++) h += `<div class="day out"></div>`;
+    for (let d = 1; d <= days; d++) {
+      const iso = `${month}-${pad(d)}`, dow = (startDow + d - 1) % 7;
+      h += `<div class="day ${dow >= 5 ? "wknd" : ""} ${iso === todayIso ? "today" : ""}"><div class="n">${d}</div>` +
+        (byDay[iso] || []).map((i) => `<a class="it ${i.what} ${i.status} ${i.derived ? "derived" : ""}" href="/company/${i.ticker}"
+            style="border-left-color:${kindColor(i.kind)}" title="${esc(i.name)} · ${i.kind} ${money(i.amount, i.currency)} · ${i.status} · ${i.what}${i.derived ? " (derived)" : ""}">
+            <span class="w">${i.what === "announced" ? "ann" : i.what}</span> <b>${i.ticker}</b> <span class="a">${money(i.amount, i.currency)}</span></a>`).join("") + `</div>`;
+    }
+    const tail = (7 - ((startDow + days) % 7)) % 7;
+    for (let i = 0; i < tail; i++) h += `<div class="day out"></div>`;
+    $("#grid").innerHTML = h;
+  });
+}
+load();
+</script>
+</body>
+</html>

@@ -95,7 +95,11 @@ def test_japan_resolution_table():
 
 def test_share_cancellation_is_not_dividend_cancellation():
     for s in ["The cancellation of these shares constitutes the cancellation of treasury shares acquired within the limits of profits available for dividends.",
-              "Shareholder return policies, including a progressive dividend policy, and the acquisition and/or cancellation of treasury shares."]:
+              "Shareholder return policies, including a progressive dividend policy, and the acquisition and/or cancellation of treasury shares.",
+              "All the Scheme Shares in issue on the Scheme Record Date will be cancelled in exchange for the Scheme Consideration (less the Dividend Adjustment).",
+              "Distributions in the form of common share dividend paid and share buybacks for cancellation executed in 2022.",
+              "When cash dividends and treasury share cancellations are combined, the total shareholder return rate amounts to 29.8%.",
+              "The Company will flexibly mix dividend payout and share buyback /cancellation over a three-year period."]:
         assert not [x for x in extract(s, "KR") if x.status == "cancelled"]
 
 

@@ -117,4 +117,15 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
 .stmt { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 760px) { .stmt { grid-template-columns: 1fr; } header.top { flex-wrap: wrap; gap: 8px 16px; } main { padding: 16px; } }
 .scroll { max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+.caltab td { padding: 4px; height: 52px; }
+.caltab th { text-align: center; }
+.chip { font-size: 11.5px; line-height: 1.3; background: var(--surface-2); border: 1px solid var(--border); border-left: 4px solid var(--series-1);
+  border-radius: 4px; padding: 3px 5px; margin: 2px 0; cursor: pointer; font-variant-numeric: tabular-nums; }
+.chip:hover, .chip.sel { border-color: var(--accent); }
+.chip .d { color: var(--text-muted); font-size: 10.5px; }
+.chip .k { color: var(--text-secondary); font-size: 10.5px; }
+.chip.nopay { border-style: dashed; border-left-style: solid; }
+.chip.cancelled b { text-decoration: line-through; color: var(--critical); }
+.chip.forecast, .chip.proposed { background: transparent; border-style: dashed; }
+.chip.pol { border-left-color: var(--critical); color: var(--critical); background: transparent; }
 footer { color: var(--text-muted); font-size: 12px; margin-top: 40px; border-top: 1px solid var(--border); padding-top: 12px; }

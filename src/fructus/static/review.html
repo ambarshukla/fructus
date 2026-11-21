@@ -35,7 +35,8 @@ function stmt(s) {
     <div><b>${s.amount != null ? money(s.amount, s.currency) : "no amount"}</b> · ${esc(s.kind)} · <span class="pill ${s.status}">${esc(s.status)}</span>
       ${s.method === "llm" ? (s.grounded ? `<span class="badge good">quote found</span>` : `<span class="badge crit">quote NOT in filing</span>`) : ""}</div>
     <div class="mono muted">ex ${s.ex_date ?? "—"} · record ${s.record_date ?? "—"} · pay ${s.pay_date ?? "—"}</div>
-    <div class="quote">${esc(s.quote)}</div></div>`;
+    <div class="quote">${esc(s.quote)}</div>
+    <a href="/filing/${s.accession}#s${s.id}" style="font-size:12px">see it in the filing →</a></div>`;
 }
 
 function load() {
@@ -46,7 +47,7 @@ function load() {
       return `<div class="card" style="margin-bottom:12px">
         <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
           <div><a class="mono" href="/company/${it.ticker}"><b>${it.ticker}</b></a> · ${it.filing_date} · ${esc(it.form)} ${esc(it.title || "")}
-            · <a href="${it.url}" target="_blank" rel="noopener">filing ↗</a></div>
+            · <a href="/filing/${it.accession}"><b>view source</b></a> · <a href="${it.url}" target="_blank" rel="noopener">SEC ↗</a></div>
           <div>${it.decision ? `<span class="badge good">${it.decision.replace("_", " ")}</span>` :
             `<button data-id="${it.id}" data-d="accept_rule">Rules are right</button>
              <button data-id="${it.id}" data-d="accept_llm">LLM is right</button>

@@ -29,3 +29,11 @@
   quarter 2020 interim dividend will be $0.47" a forecast, and correctly ignored "cancelling the Scrip
   Dividend Programme". The rules were right that "on the register at" is a record date (the LLM said ex-date).
   Both lessons went into the rules, with tests. The LLM also hung on one document: output is now capped.
+- Japan: Toyota's resolution table parsed. The FY2026 year-end (¥50, record date 31 Mar 2026) is still
+  "scheduled to be resolved" on 13 May 2026. Korea: KB's 6-Ks describe the record-date reform in two
+  steps (annual first, quarterly after the 21 Jan 2025 law change), which corrected markets.yaml.
+- KB pairs dividends with "cancellation of treasury shares": share cancellations are now excluded.
+- Payment calendar (year x month per company) and a cross-company month calendar. The calendar
+  immediately showed a false "cancelled" on HSBC's Sep 2025 dividend: Hang Seng Bank's privatisation
+  text. Fixed in the rules and by D-014. Years outside the scan windows are now labelled "not scanned".
+- Source viewer (D-013): highlighted passage, full extracted text, original document in a sandbox.

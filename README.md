@@ -19,8 +19,11 @@ as well as "what was paid?".
   suspensions.
 - **"As known on" replay.** A slider rebuilds every event using only the filings public on a chosen
   date. Two clocks: business time (ex / record / pay) and knowledge time (filing date).
-- **Version history.** Every filing that touched an event, with the exact sentence quoted and a link
-  to the filing.
+- **Version history.** Every filing that touched an event, with the exact sentence quoted.
+- **Source viewer.** One click from any number to the filing: the sentence highlighted in context,
+  the full text the extractors read, and the original document as filed (sandboxed), with its SHA-256.
+- **Calendars.** A year × month payment calendar per company, and a cross-company month view of
+  announcements, ex, record and pay dates.
 - **Six markets, one source.** Foreign private issuers furnish their home-market announcements on
   Form 6-K, so UK, German, French, Japanese and Korean dividend processes can all be read from
   EDGAR. A markets page compares who decides, when the amount becomes final, and how the

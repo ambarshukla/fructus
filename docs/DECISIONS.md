@@ -63,6 +63,19 @@ throughout). Two early runs died with "database is locked": a reparse held one t
 minutes, and ingest ran the extractor on large annual reports inside its transaction. The rule now:
 do the slow work (fetch, extract, model call) first, then open a write, commit per filing.
 
+## D-013 Show the source, safely
+Every version links to `/filing/{accession}`, which shows (1) the passage of extracted text around the
+quote, highlighted; (2) the full extracted text, exactly what the extractors read; (3) the primary
+document as filed, fetched from SEC on first view and cached. Filings are third-party HTML, so the
+original is served with `Content-Security-Policy: default-src 'none'` (no scripts, no outbound
+requests except SEC images) inside an `<iframe sandbox="">`. A `<base>` tag points relative image links
+at SEC. The SHA-256 of the raw submission is shown, so the text can be tied to the exact bytes fetched.
+
+## D-014 A dividend can't be cancelled after it is paid
+New cancellations attach only to events whose pay date is on or after the filing date (3 days'
+grace). Found when Hang Seng Bank's privatisation ("Scheme Shares ... will be cancelled") cancelled an
+HSBC dividend paid two weeks earlier. Later repeats of a real cancellation still merge (D-007).
+
 ## D-011 Pinned dependency versions
 The development machine's application-control policy only allows certain compiled wheels
 (pydantic-core in particular) to load. Versions are pinned to ones known to work.

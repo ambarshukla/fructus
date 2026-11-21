@@ -36,6 +36,11 @@
   <p class="muted" style="font-size:12px;margin:4px 2px">Each line runs from the day the dividend was first announced (knowledge time) to the day it was paid (business time).
     Drag the slider to replay what the market knew on any date: later filings disappear, and the events are rebuilt from the versions public at that time.</p>
 
+  <h2>Payment calendar</h2>
+  <p class="muted" style="font-size:12px;margin:0 2px 6px">Each dividend sits in the month it is paid (or its record month, dashed, when no pay date was published).
+    Follows the "as known on" slider. Click a chip for its history.</p>
+  <div id="cal" style="overflow-x:auto"></div>
+
   <div class="two">
     <div>
       <h2>Events <span class="muted" id="evcount" style="font-weight:400;font-size:13px"></span></h2>
@@ -103,7 +108,49 @@ api(`/api/companies/${ticker}`).then((d) => {
 
 function amountOf(e) { return $("#adj").checked && e.split_adj_amount != null ? e.split_adj_amount : e.amount; }
 
+function drawCalendar() {
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const evs = view.events.filter((e) => e.kind !== "policy" && (e.pay_date || e.record_date || e.ex_date));
+  const policy = view.events.filter((e) => e.kind === "policy");
+  if (!evs.length && !policy.length) { $("#cal").innerHTML = `<div class="card muted">No dated dividends known${view.as_of ? " on " + view.as_of : ""}.</div>`; return; }
+  const when = (e) => e.pay_date || e.record_date || e.ex_date;
+  const years = [...new Set([...evs.map((e) => +when(e).slice(0, 4)), ...policy.map((p) => +p.first_seen.slice(0, 4))])];
+  const y0 = Math.min(...years), y1 = Math.max(...years);
+  const cell = {};
+  evs.forEach((e) => (cell[when(e).slice(0, 7)] ??= []).push(e));
+  policy.forEach((p) => (cell[p.first_seen.slice(0, 7)] ??= []).push(p));
+  const today = iso(new Date()).slice(0, 7);
+  let h = `<table class="caltab" style="min-width:900px;table-layout:fixed"><thead><tr><th style="width:56px"></th>${MON.map((m) => `<th>${m}</th>`).join("")}<th style="width:110px" class="num">Year total</th></tr></thead><tbody>`;
+  const windows = (full.company.windows || []).map((w) => [String(w[0]), String(w[1])]);
+  for (let y = y1; y >= y0; y--) {
+    if (!windows.some(([a, b]) => a <= `${y}-12-31` && b >= `${y}-01-01`)) {
+      h += `<tr><th style="position:static">${y}</th><td colspan="13" class="muted" style="font-size:12px;font-style:italic;background:var(--bg)">not scanned: outside this company's filing windows (absence here is not evidence of no dividend)</td></tr>`;
+      continue;
+    }
+    let total = 0, ccy = null, mixed = false;
+    h += `<tr><th style="position:static">${y}</th>`;
+    for (let m = 1; m <= 12; m++) {
+      const key = `${y}-${String(m).padStart(2, "0")}`;
+      const items = (cell[key] || []).sort((a, b) => (when(a) || a.first_seen).localeCompare(when(b) || b.first_seen));
+      h += `<td style="${key === today ? "background:var(--surface-2)" : ""}">` + items.map((e) => {
+        if (e.kind === "policy") return `<div class="chip pol" data-id="${e.id}" title="${esc(e.status)} (announced ${e.first_seen})">┆ ${esc(e.status)}</div>`;
+        const firm = !["cancelled", "forecast", "proposed"].includes(e.status);
+        if (firm && e.amount != null) { if (ccy && ccy !== e.currency) mixed = true; ccy = ccy || e.currency; total += amountOf(e); }
+        const d = e.pay_date ? `pay ${+e.pay_date.slice(8)}` : e.record_date ? `rec ${+e.record_date.slice(8)}` : `ex ${+e.ex_date.slice(8)}`;
+        const tip = `${e.kind} ${money(e.amount, e.currency)} · ${e.status} · announced ${e.first_seen} · ex ${e.ex_date ?? "—"} · record ${e.record_date ?? "—"} · pay ${e.pay_date ?? "—"}`;
+        return `<div class="chip ${e.status} ${e.pay_date ? "" : "nopay"} ${e.id === selected ? "sel" : ""}" data-id="${e.id}" style="border-left-color:${kindColor(e.kind)}" title="${esc(tip)}">
+          <b>${money(amountOf(e), e.currency)}</b>${e.kind === "special" ? " <span class='k'>special</span>" : ""}<br><span class="d">${d}${e.status === "cancelled" ? " · ✕ cancelled" : e.status === "proposed" || e.status === "forecast" ? " · " + e.status : ""}</span></div>`;
+      }).join("") + `</td>`;
+    }
+    h += `<td class="num">${total ? money(total, ccy) + (mixed ? "*" : "") : ""}</td></tr>`;
+  }
+  h += `</tbody></table>`;
+  $("#cal").innerHTML = h;
+  $("#cal").querySelectorAll(".chip").forEach((c) => (c.onclick = () => { selected = +c.dataset.id; showDetail(selected); drawTable(); drawCalendar(); }));
+}
+
 function render() {
+  drawCalendar();
   drawChart();
   drawTable();
   drawCompanyChecks();
@@ -232,7 +279,8 @@ function showDetail(id) {
       <div class="when">${v.known_at} · <b>${v.change}</b> · ${v.form} ${v.method === "llm" ? "(LLM, reviewed)" : v.method === "xbrl" ? "(XBRL fact)" : ""}</div>
       <div>${v.amount != null ? money(v.amount, v.currency) : ""} ${v.status}${v.record_date ? " · record " + v.record_date : ""}${v.pay_date ? " · pay " + v.pay_date : ""}${v.ex_date ? " · ex " + v.ex_date : ""}</div>
       <div class="quote">${esc(v.quote)}</div>
-      <a href="${v.url}" target="_blank" rel="noopener">${esc(v.title || v.form)} · ${v.accession} ↗</a></li>`).join("");
+      <a href="/filing/${v.accession}#s${v.statement_id}"><b>view source</b></a> · <span class="muted">${esc(v.title || v.form)}</span>
+      · <a href="${v.url}" target="_blank" rel="noopener">SEC ↗</a></li>`).join("");
   const checks = e.checks.map((k) => `<div class="check"><span class="r ${k.result}">${k.result}</span>${k.check_name.replace(/_/g, " ")}: <span class="muted">${esc(k.detail)}</span></div>`).join("") || `<span class="muted">No checks apply.</span>`;
   $("#detail").innerHTML = `<div style="font-size:16px;font-weight:650">${e.kind} ${money(e.amount, e.currency)}
       <span class="pill ${e.status}">${e.status}</span></div>

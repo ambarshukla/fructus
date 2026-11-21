@@ -139,6 +139,27 @@ def filing_text(cik: int, accession: str) -> tuple[str, str]:
     return text, digest
 
 
+def primary_document(cik: int, accession: str, url: str) -> bytes:
+    """The filing's primary document exactly as filed (HTML or text), cached on first view.
+    Used by the source viewer so a person can see what the issuer actually published."""
+    path = RAW_DIR / str(cik) / f"{accession}.primary"
+    if path.exists():
+        return path.read_bytes()
+    raw = _get(url).content
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return raw
+
+
+def locate(text: str, quote: str) -> int:
+    """Character offset of a quote in the extracted text, tolerant of whitespace and line-wrap differences."""
+    words = re.findall(r"\S+", quote or "")[:14]
+    if not words:
+        return -1
+    m = re.search(r"\s+".join(map(re.escape, words)), text, re.I)
+    return m.start() if m else -1
+
+
 # ---------------------------------------------------------------- XBRL facts
 
 DIVIDEND_CONCEPTS = ("CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid")

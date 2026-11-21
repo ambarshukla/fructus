@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fructus · source filing</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/common.js"></script>
+<style>
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin: 16px 0 12px; }
+  .tabs button { border: 1px solid transparent; border-bottom: none; border-radius: 6px 6px 0 0; background: transparent; }
+  .tabs button.on { border-color: var(--border); background: var(--surface-1); font-weight: 600; }
+  .passage { white-space: pre-wrap; font: 13px/1.55 var(--mono); background: var(--surface-1); border: 1px solid var(--border);
+    border-radius: 8px; padding: 12px 14px; max-height: 340px; overflow: auto; color: var(--text-secondary); }
+  mark { background: color-mix(in srgb, var(--series-4, #eda100) 35%, transparent); color: var(--text-primary); border-radius: 2px; padding: 0 1px; }
+  .st { margin-bottom: 18px; scroll-margin-top: 70px; }
+  .st.target > .card { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+  iframe.orig { width: 100%; height: 78vh; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+  #fulltext { white-space: pre-wrap; font: 12.5px/1.5 var(--mono); max-height: 78vh; overflow: auto; background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+  .meta td { border: none; padding: 2px 12px 2px 0; }
+</style>
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <div class="muted" id="crumb"></div>
+  <h1 id="title">Source filing</h1>
+  <div class="card"><table class="meta" id="meta"></table></div>
+
+  <div class="tabs">
+    <button data-tab="extracted" class="on">What we extracted (in context)</button>
+    <button data-tab="original">Original document, as filed</button>
+    <button data-tab="text">Full extracted text</button>
+  </div>
+  <div id="tab-extracted"></div>
+  <div id="tab-original" hidden>
+    <p class="muted" style="font-size:12.5px">The issuer's primary document, fetched from SEC and shown in a sandboxed frame (scripts disabled).
+      Exhibits such as press releases may be separate documents: see the <a id="idxlink" target="_blank" rel="noopener">filing index ↗</a>.</p>
+    <div id="origwrap"></div>
+  </div>
+  <div id="tab-text" hidden>
+    <p class="muted" style="font-size:12.5px">Exactly the text the extractors read: every text document in the filing, tags stripped, binaries skipped.
+      Extracted sentences are highlighted.</p>
+    <div id="fulltext" class="muted">Loading…</div>
+  </div>
+  <div id="foot"></div>
+</main>
+<script>
+$("#nav").innerHTML = nav("");
+$("#foot").innerHTML = FOOTER;
+const acc = location.pathname.split("/").pop();
+const target = (location.hash.match(/^#s(\d+)$/) || [])[1];
+let data = null, textLoaded = false, origLoaded = false;
+
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => show(b.dataset.tab)));
+function show(tab) {
+  document.querySelectorAll(".tabs button").forEach((x) => x.classList.toggle("on", x.dataset.tab === tab));
+  ["extracted", "original", "text"].forEach((t) => ($("#tab-" + t).hidden = t !== tab));
+  if (tab === "text" && !textLoaded) loadText();
+  if (tab === "original" && !origLoaded) {
+    origLoaded = true;
+    $("#origwrap").innerHTML = data.has_original
+      ? `<iframe class="orig" sandbox="" referrerpolicy="no-referrer" src="/filings/${acc}/original" title="Original filing"></iframe>`
+      : `<div class="card muted">No primary document for this record (it comes from XBRL facts). Open the filing index instead.</div>`;
+  }
+}
+
+// highlight the quote inside a passage, tolerant of whitespace differences
+function highlight(passage, quote) {
+  const words = (quote || "").match(/\S+/g) || [];
+  if (!words.length) return esc(passage);
+  const rx = new RegExp(words.slice(0, 40).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "i");
+  let m = passage.match(rx);
+  if (!m) m = passage.match(new RegExp(words.slice(0, 10).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "i"));
+  if (!m) return esc(passage);
+  return esc(passage.slice(0, m.index)) + "<mark>" + esc(m[0]) + "</mark>" + esc(passage.slice(m.index + m[0].length));
+}
+
+api(`/api/filings/${acc}`).then((d) => {
+  data = d;
+  const f = d.filing;
+  document.title = `fructus · ${f.ticker} ${f.form} ${f.filing_date}`;
+  $("#crumb").innerHTML = `<a href="/">Companies</a> / <a href="/company/${f.ticker}">${f.ticker}</a> / source filing`;
+  $("#title").textContent = `${f.ticker} · ${f.form} · filed ${f.filing_date}`;
+  $("#idxlink").href = d.sec_index;
+  $("#meta").innerHTML = `
+    <tr><td class="muted">Title</td><td>${esc(f.title || "—")}</td></tr>
+    <tr><td class="muted">Accession</td><td class="mono">${f.accession}</td></tr>
+    <tr><td class="muted">Accepted by SEC</td><td class="mono">${f.accepted_at ?? f.filing_date}</td></tr>
+    <tr><td class="muted">SHA-256 of raw submission</td><td class="mono" style="word-break:break-all">${f.sha256 ?? "— (XBRL facts only)"}</td></tr>
+    <tr><td class="muted">Extracted text</td><td>${d.text_chars.toLocaleString()} characters · fetched ${f.fetched_at ?? "—"}</td></tr>
+    <tr><td class="muted">On SEC</td><td><a href="${f.url}" target="_blank" rel="noopener">primary document ↗</a> · <a href="${d.sec_index}" target="_blank" rel="noopener">filing index ↗</a></td></tr>`;
+  const sts = d.statements.filter((s) => s.status !== "mention" || s.event_id);
+  const hidden = d.statements.length - sts.length;
+  $("#tab-extracted").innerHTML = (sts.map((s) => `
+    <div class="st ${String(s.id) === target ? "target" : ""}" id="s${s.id}"><div class="card">
+      <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div><b>${s.amount != null ? money(s.amount, s.currency) : "no amount"}</b> · ${esc(s.kind)} · <span class="pill ${s.status}">${esc(s.status)}</span>
+          · <span class="badge">${s.method === "llm" ? "LLM" : s.method === "xbrl" ? "XBRL" : "rules"}</span>
+          ${s.method === "llm" ? (s.grounded ? `<span class="badge good">quote found</span>` : `<span class="badge crit">quote NOT in filing</span>`) : ""}</div>
+        <div class="mono muted">ex ${s.ex_date ?? "—"} · record ${s.record_date ?? "—"} · pay ${s.pay_date ?? "—"}
+          ${s.event_id ? ` · <a href="/company/${f.ticker}">event #${s.event_id}</a>` : ` · <span title="not used by any event">unused</span>`}</div>
+      </div>
+      ${s.passage ? `<div class="passage" style="margin-top:8px">${s.passage_start > 0 ? "… " : ""}${highlight(s.passage, s.quote)} …</div>`
+        : `<div class="quote" style="margin-top:8px">${esc(s.quote)}</div>${s.method !== "xbrl" ? `<div class="muted" style="font-size:12px">Couldn't locate this quote in the text.</div>` : ""}`}
+    </div></div>`).join("") || `<div class="card muted">No dividend statements were extracted from this filing.</div>`)
+    + (hidden ? `<p class="muted" style="font-size:12px">${hidden} passing mention(s) (amounts cited for comparison, not used) are not shown.</p>` : "");
+  // scroll each passage box so its highlighted sentence is in view
+  document.querySelectorAll(".passage").forEach((p) => {
+    const m = p.querySelector("mark");
+    if (m) p.scrollTop = Math.max(0, m.offsetTop - p.offsetTop - 70);
+  });
+  if (target) setTimeout(() => document.getElementById("s" + target)?.scrollIntoView({ block: "start" }), 50);
+});
+
+function loadText() {
+  textLoaded = true;
+  fetch(`/api/filings/${acc}/text`).then((r) => r.ok ? r.text() : Promise.reject(r.status)).then((t) => {
+    // highlight every extracted quote; build from right to left so offsets stay valid
+    const spans = data.statements.filter((s) => s.offset >= 0).map((s) => {
+      const words = (s.quote.match(/\S+/g) || []).slice(0, 40);
+      const rx = new RegExp(words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "i");
+      const m = t.slice(s.offset, s.offset + s.quote.length * 2 + 200).match(rx);
+      return m ? [s.offset + m.index, s.offset + m.index + m[0].length, s.id] : null;
+    }).filter(Boolean).sort((a, b) => a[0] - b[0]);
+    let html = "", at = 0;
+    for (const [a, b, id] of spans) { if (a < at) continue; html += esc(t.slice(at, a)) + `<mark id="t${id}">` + esc(t.slice(a, b)) + "</mark>"; at = b; }
+    html += esc(t.slice(at));
+    $("#fulltext").classList.remove("muted");
+    $("#fulltext").innerHTML = html;
+    if (target) document.getElementById("t" + target)?.scrollIntoView({ block: "center" });
+  }).catch(() => ($("#fulltext").textContent = "No cached text for this filing."));
+}
+</script>
+</body>
+</html>
