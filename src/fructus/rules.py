@@ -1,0 +1,266 @@
+"""Rule-based dividend extraction from filing text.
+
+Deterministic and fast: reads every filing. Works sentence by sentence:
+  1. keep sentences that talk about a dividend
+  2. in each, find per-share amounts (any of USD, GBP pence, EUR, JPY, KRW)
+  3. look in that sentence and the next two for ex / record / pay dates, assigning the role by
+     the nearest keyword before each date ("payable on", "of record", "ex-dividend")
+  4. classify kind (regular, special, interim...) and status (declared, cancelled, forecast...)
+
+It is deliberately conservative. A statement with an amount but no dates and no status verb is
+kept as a 'mention' (e.g. "compared with $0.94 last year") and never creates an event on its own.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass, field
+from datetime import date
+
+MONTHS = {m: i for i, m in enumerate(
+    ["january", "february", "march", "april", "may", "june", "july", "august",
+     "september", "october", "november", "december"], start=1)}
+MONTHS.update({k[:3]: v for k, v in list(MONTHS.items())})
+MONTHS["sept"] = 9
+
+_MON = r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?"
+DATE_PATTERNS = [
+    re.compile(_MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})", re.I),     # March 31, 2025
+    re.compile(r"(\d{1,2})(?:st|nd|rd|th)?\s+" + _MON + r",?\s+(\d{4})", re.I),  # 31 March 2025
+    re.compile(r"(\d{4})[-./](\d{1,2})[-./](\d{1,2})"),                       # 2025-03-31 / 2025.03.31
+]
+
+# amount regexes: (pattern, currency, scale)
+_NUM = r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
+AMOUNT_PATTERNS = [
+    (re.compile(r"(?:US\s?)?\$\s?" + _NUM), "USD", 1.0),
+    (re.compile(_NUM + r"\s?(?:US\s)?cents\b", re.I), "USD", 0.01),
+    (re.compile(r"£\s?" + _NUM), "GBP", 1.0),
+    (re.compile(_NUM + r"\s?(?:pence|p)\b"), "GBP", 0.01),
+    (re.compile(r"(?:€|EUR|euro)\s?" + _NUM, re.I), "EUR", 1.0),
+    (re.compile(_NUM + r"\s?(?:€|euros?|EUR)\b", re.I), "EUR", 1.0),
+    (re.compile(r"(?:¥|JPY)\s?" + _NUM), "JPY", 1.0),
+    (re.compile(_NUM + r"\s?yen\b", re.I), "JPY", 1.0),
+    (re.compile(r"(?:₩|KRW|Won)\s?" + _NUM), "KRW", 1.0),
+    (re.compile(_NUM + r"\s?(?:Korean\s)?(?:won|KRW)\b", re.I), "KRW", 1.0),
+]
+_PER_SHARE = re.compile(r"\bper\s+(?:\w+\s+){0,3}(share|ADS|ADR|American Depositary)", re.I)
+_BIG = re.compile(r"^\s*(?:million|billion|bn|m\b|trillion)", re.I)
+
+STATUS_RULES = [  # first match wins, most specific first
+    # the cancel / suspend verb must sit close to the word dividend ("cancellation of shares" is not news)
+    ("cancelled", re.compile(r"(?:\b(cancel\w*|withdr[ae]w\w*|rescind\w*)\b.{0,80}dividend|dividend.{0,80}\b(cancel\w*|withdrawn|rescinded)\b"
+                             r"|will not (?:be )?pa(?:y|id).{0,40}dividend|not to pay.{0,40}dividend|decision not to pay)", re.I)),
+    ("suspended", re.compile(r"suspen(?:d|sion)\w*.{0,60}dividend|dividend.{0,60}suspen(?:d|sion)", re.I)),
+    ("forecast", re.compile(r"\b(forecast|outlook|expects? to (?:pay|declare)|guidance|plans? to pay|intends? to pay|projected)", re.I)),
+    ("proposed", re.compile(r"\b(propos|recommend)", re.I)),
+    ("approved", re.compile(r"\bapprov", re.I)),
+    ("declared", re.compile(r"\b(declar|announc|authori[sz]|resolv|determin|set the|board .{0,40} (?:raise|increase)|will pay|to be paid|payable)", re.I)),
+]
+KIND_RULES = [
+    ("special", re.compile(r"\b(special|supplemental|extra(?:ordinary)?|one-time|commemorative|anniversary)\b", re.I)),
+    ("variable", re.compile(r"\bvariable\b", re.I)),
+    ("interim", re.compile(r"\binterim\b|\bquarterly dividend for the (?:first|second|third) quarter", re.I)),
+    ("final", re.compile(r"\b(final|year-end|year end|fiscal year-end)\b", re.I)),
+    ("regular", re.compile(r"\b(quarterly|regular|fixed|base|semi-annual|semiannual|cash dividend)\b", re.I)),
+]
+# sentences about things that are not ordinary-share cash dividends
+NOISE = re.compile(r"prefer(?:ence|red)\s+(?:share|stock)|depositary\s+(?:share|receipt)s?\s*,?\s*(?:each\s+)?represent|"
+                   r"\bfee\b|dividend equivalent|dividend reinvestment plan|stock dividend|dividend of .{0,30}shares of|"
+                   r"tax credit|withholding|non-cumulative|\bnotes?\b due|coupon", re.I)
+
+ROLE_RULES = [
+    ("ex_date", re.compile(r"ex[- ]?(?:dividend|date|distribution|rights)", re.I)),
+    ("record_date", re.compile(r"\brecord\b|\bregister(?:ed)?\b|entitlement", re.I)),
+    ("pay_date", re.compile(r"\b(payable|paid|payment|pay|distributed|distribution date)\b", re.I)),
+]
+
+
+@dataclass
+class Statement:
+    kind: str
+    status: str
+    amount: float
+    currency: str
+    unit: str
+    ex_date: str | None = None
+    record_date: str | None = None
+    pay_date: str | None = None
+    quote: str = ""
+    confidence: float = 0.0
+    notes: list[str] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        d = asdict(self)
+        d.pop("notes")
+        return d
+
+
+def unwrap(text: str) -> list[str]:
+    """Rejoin hard-wrapped lines. Plain-text filings break sentences every ~70 characters, which
+    separates "cancel" from "$0.21". Join a line to the next when it doesn't end a sentence and the
+    next line continues it (starts lower-case, with a digit or currency) or the line looks wrapped."""
+    out: list[str] = []
+    last_len = 0  # length of the previous physical line
+    for line in (l.strip() for l in text.split("\n")):
+        if not line:
+            out.append("")
+            last_len = 0
+            continue
+        prev = out[-1] if out else ""
+        ends_sentence = bool(re.search(r"[.;:!?|]$", prev))
+        continues = bool(re.match(r"[a-z0-9(\$£€¥]|US\$", line))
+        looks_wrapped = 45 <= last_len <= 100 and not prev.isupper()
+        if prev and not ends_sentence and (continues or looks_wrapped):
+            out[-1] = prev + " " + line
+        else:
+            out.append(line)
+        last_len = len(line)
+    return out
+
+
+def split_sentences(text: str) -> list[str]:
+    out = []
+    for block in unwrap(text):
+        block = block.strip()
+        if not block:
+            continue
+        # split on sentence ends, but not inside "U.S." / "Inc." / "No." / decimals
+        parts = re.split(r"(?<!\bU\.S)(?<!\bInc)(?<!\bNo)(?<!\bCo)(?<=[.;])\s+(?=[A-Z(])", block)
+        out.extend(p.strip() for p in parts if p.strip())
+    return out
+
+
+def _to_iso(m: re.Match, pattern_index: int) -> str | None:
+    g = m.groups()
+
+    def month(name: str) -> int:
+        return MONTHS[name.lower().rstrip(".")[:3]]
+
+    try:
+        if pattern_index == 0:
+            mon, d, y = month(g[0]), int(g[1]), int(g[2])
+        elif pattern_index == 1:
+            d, mon, y = int(g[0]), month(g[1]), int(g[2])
+        else:
+            y, mon, d = int(g[0]), int(g[1]), int(g[2])
+        if not (1990 <= y <= 2100):
+            return None
+        return date(y, mon, d).isoformat()
+    except (KeyError, ValueError):
+        return None
+
+
+def find_dates(s: str) -> list[tuple[int, str]]:
+    found = []
+    for i, p in enumerate(DATE_PATTERNS):
+        for m in p.finditer(s):
+            iso = _to_iso(m, i)
+            if iso:
+                found.append((m.start(), iso))
+    found.sort()
+    # drop duplicates found by two patterns at the same place
+    out, last = [], -10
+    for pos, iso in found:
+        if pos - last > 3:
+            out.append((pos, iso))
+        last = pos
+    return out
+
+
+def find_amounts(s: str) -> list[tuple[int, float, str, str]]:
+    """(position, amount, currency, unit) for per-share amounts only."""
+    out = []
+    taken: list[tuple[int, int]] = []
+    for p, ccy, scale in AMOUNT_PATTERNS:
+        for m in p.finditer(s):
+            if any(a <= m.start() < b for a, b in taken):
+                continue
+            after = s[m.end(): m.end() + 70]
+            if _BIG.match(after):
+                continue
+            ps = _PER_SHARE.search(after)
+            if not ps or ps.start() > 45:
+                continue
+            tail = after[ps.end(): ps.end() + 30]
+            if re.search(r"annuali[sz]ed|annual (?:rate|basis)|per (?:year|annum)|full[- ]year total", tail, re.I):
+                continue  # "$2.60 per share on an annualized basis" restates the quarterly amount
+            whole, frac = m.group(1), m.group(2)
+            value = float(whole.replace(",", "") + ("." + frac if frac else "")) * scale
+            if value <= 0 or value > 100000:
+                continue
+            unit = "per_ads" if ps.group(1).upper() in ("ADS", "ADR", "AMERICAN DEPOSITARY") else "per_share"
+            taken.append((m.start(), m.end()))
+            out.append((m.start(), round(value, 6), ccy, unit))
+    return sorted(out)
+
+
+def _assign_roles(window: str) -> dict[str, str]:
+    roles: dict[str, str] = {}
+    for pos, iso in find_dates(window):
+        before = window[max(0, pos - 90): pos]
+        best, best_pos = None, -1
+        for role, rx in ROLE_RULES:
+            for m in rx.finditer(before):
+                if m.start() > best_pos:
+                    best, best_pos = role, m.start()
+        if best and best not in roles:
+            roles[best] = iso
+    return roles
+
+
+def classify(rules, s: str, default: str) -> str:
+    for name, rx in rules:
+        if rx.search(s):
+            return name
+    return default
+
+
+def extract(text: str, market: str = "US") -> list[Statement]:
+    sents = split_sentences(text)
+    out: list[Statement] = []
+    seen = set()
+    for i, s in enumerate(sents):
+        if not re.search(r"dividend|distribution", s, re.I) or len(s) > 1500:
+            continue
+        if NOISE.search(s):
+            continue
+        amounts = [a for a in find_amounts(s) if a[3] == "per_share"]  # per-ADS amounts restate the same dividend
+        status = classify(STATUS_RULES, s, "mention")
+        if status == "mention" and i > 0 and classify(STATUS_RULES[:2], sents[i - 1], "") and amounts:
+            # "The Board has cancelled the fourth interim dividend." / "That dividend of $0.21 ... was scheduled ..."
+            status = classify(STATUS_RULES[:2], sents[i - 1], "mention")
+        if not amounts:
+            # status-only statements matter: "the Board has decided to cancel the final dividend"
+            if status in ("cancelled", "suspended") and re.search(r"\b(dividend)s?\b", s, re.I) and len(s) < 600:
+                key = ("status", status, s[:80])
+                if key not in seen:
+                    seen.add(key)
+                    out.append(Statement(kind=classify(KIND_RULES, s, "unknown"), status=status, amount=None,
+                                         currency=None, unit=None, quote=s[:600], confidence=0.5))
+            continue
+        # look ahead up to two sentences for dates, but stop at one that has its own amount
+        follow = []
+        for nxt in sents[i + 1: i + 3]:
+            if find_amounts(nxt) or len(nxt) > 600:
+                break
+            follow.append(nxt)
+        window = " ".join([s, *follow])
+        roles = _assign_roles(window)
+        multi = len(amounts) > 1
+        for pos, amount, ccy, unit in amounts:
+            # with several amounts in one sentence, classify the kind from the text nearest each amount
+            ctx = s[max(0, pos - 160): pos + 60] if multi else s
+            kind = classify(KIND_RULES, ctx, "regular" if market == "US" else "unknown")
+            st = Statement(kind=kind, status=status, amount=amount, currency=ccy, unit=unit,
+                           quote=s[:600], **({} if multi and len(roles) < 2 else roles))
+            n_dates = sum(1 for d in (st.ex_date, st.record_date, st.pay_date) if d)
+            st.confidence = round(min(1.0, 0.3 + 0.2 * n_dates + (0.1 if status != "mention" else 0)), 2)
+            if status == "mention" and n_dates >= 2:
+                st.status = "declared"   # "payable on X to holders of record Y" is a declaration
+            key = (st.kind, st.amount, st.currency, st.pay_date, st.record_date, st.status)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(st)
+    return out

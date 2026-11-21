@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fructus · companies</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/common.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <h1>Dividend lifecycles, from the filings</h1>
+  <p class="sub">Each dividend is rebuilt from the documents companies file with the US SEC: press releases on 8-K,
+    periodic reports, and the home-market announcements that foreign issuers furnish on 6-K. Every event keeps its
+    history: when it was first announced, amended, cancelled, and which filing said so.</p>
+  <div class="tiles" id="tiles"></div>
+
+  <div id="markets"></div>
+
+  <h2>Baseline forecast accuracy (US regular dividends)</h2>
+  <p class="sub">Point-in-time backtest: each forecast uses only what had been filed by the date it was made.
+    Median absolute % error, and share of forecasts within 1% of the declared amount. Split-adjusted.</p>
+  <div class="card" style="max-width:640px"><table id="acc"><thead><tr><th>Model</th><th>Horizon</th><th class="num">n</th>
+    <th class="num">Median abs % error</th><th class="num">Within 1%</th></tr></thead><tbody></tbody></table></div>
+  <div id="foot"></div>
+</main>
+<script>
+$("#nav").innerHTML = nav("/");
+$("#foot").innerHTML = FOOTER;
+
+Promise.all([api("/api/companies"), api("/api/status"), api("/api/accuracy")]).then(([cos, st, acc]) => {
+  const n = (x) => (x ?? 0).toLocaleString();
+  $("#tiles").innerHTML = [
+    [st.filings, "filings scanned"], [st.dividend_filings, "mention a dividend"],
+    [st.events, "dividend events"], [st.statements_llm, "LLM statements"], [st.review_open, "awaiting review"],
+  ].map(([v, k]) => `<div class="tile"><div class="v">${n(v)}</div><div class="k">${k}</div></div>`).join("");
+
+  const byMarket = {};
+  cos.forEach((c) => (byMarket[c.market] ??= []).push(c));
+  $("#markets").innerHTML = Object.entries(byMarket).map(([m, list]) => `
+    <h2>${MARKET_NAME[m]} <span class="muted" style="font-weight:400;font-size:13px">· ${list[0].form}${m === "US" ? " + 10-Q/10-K" : ""}</span></h2>
+    <div class="grid">${list.map(card).join("")}</div>`).join("");
+
+  $("#acc tbody").innerHTML = acc.map((a) => `<tr><td>${a.model.replace("_", " ")}</td><td>${a.horizon} ahead</td>
+    <td class="num">${a.n}</td><td class="num">${(a.median_ape * 100).toFixed(2)}%</td>
+    <td class="num">${(a.within_1pct * 100).toFixed(0)}%</td></tr>`).join("") || `<tr><td colspan=5 class="muted">No forecasts yet.</td></tr>`;
+});
+
+function card(c) {
+  const b = [];
+  if (c.events) b.push(`<span class="badge">${c.events} events</span>`);
+  if (c.specials) b.push(`<span class="badge special">${c.specials} special</span>`);
+  if (c.cancelled) b.push(`<span class="badge crit">✕ ${c.cancelled} cancelled</span>`);
+  if (c.suspended) b.push(`<span class="badge crit">⏸ suspension</span>`);
+  if (c.issues) b.push(`<span class="badge warn">⚠ ${c.issues} checks</span>`);
+  const latest = c.latest ? `Latest: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind}${c.latest.pay_date ? ", paid " + c.latest.pay_date : ""}` : `<span class="muted">No regular dividend extracted</span>`;
+  return `<a class="card co" href="/company/${c.ticker}"><span class="t">${c.ticker}</span><span class="n">${esc(c.name)}</span>
+    <div class="lf">${esc(c.look_for)}</div><div style="font-size:12.5px;margin-bottom:6px">${latest}</div>
+    <div class="badges">${b.join("")}</div></a>`;
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fructus · review queue</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/common.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <h1>Review queue</h1>
+  <p class="sub">Filings where the rule-based extractor and the local LLM disagree, or where the LLM's quote can't be found
+    in the filing. Nothing the LLM extracts reaches a dividend event unless a reviewer accepts it here; the event history
+    is rebuilt as soon as you decide.</p>
+  <div class="controls">
+    <button data-s="open" class="primary">Open</button><button data-s="decided">Decided</button><button data-s="all">All</button>
+    <span class="muted" id="count"></span>
+  </div>
+  <div id="list"></div>
+  <div id="foot"></div>
+</main>
+<script>
+$("#nav").innerHTML = nav("/review");
+$("#foot").innerHTML = FOOTER;
+let mode = "open";
+document.querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => {
+  mode = b.dataset.s;
+  document.querySelectorAll("[data-s]").forEach((x) => x.classList.toggle("primary", x === b));
+  load();
+}));
+
+function stmt(s) {
+  return `<div style="margin:6px 0;padding:6px 8px;border:1px solid var(--border);border-radius:6px">
+    <div><b>${s.amount != null ? money(s.amount, s.currency) : "no amount"}</b> · ${esc(s.kind)} · <span class="pill ${s.status}">${esc(s.status)}</span>
+      ${s.method === "llm" ? (s.grounded ? `<span class="badge good">quote found</span>` : `<span class="badge crit">quote NOT in filing</span>`) : ""}</div>
+    <div class="mono muted">ex ${s.ex_date ?? "—"} · record ${s.record_date ?? "—"} · pay ${s.pay_date ?? "—"}</div>
+    <div class="quote">${esc(s.quote)}</div></div>`;
+}
+
+function load() {
+  api(`/api/review?status=${mode}`).then((items) => {
+    $("#count").textContent = `${items.length} item(s)`;
+    $("#list").innerHTML = items.map((it) => {
+      const rule = it.statements.filter((s) => s.method === "rule"), llm = it.statements.filter((s) => s.method === "llm");
+      return `<div class="card" style="margin-bottom:12px">
+        <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <div><a class="mono" href="/company/${it.ticker}"><b>${it.ticker}</b></a> · ${it.filing_date} · ${esc(it.form)} ${esc(it.title || "")}
+            · <a href="${it.url}" target="_blank" rel="noopener">filing ↗</a></div>
+          <div>${it.decision ? `<span class="badge good">${it.decision.replace("_", " ")}</span>` :
+            `<button data-id="${it.id}" data-d="accept_rule">Rules are right</button>
+             <button data-id="${it.id}" data-d="accept_llm">LLM is right</button>
+             <button data-id="${it.id}" data-d="reject_both">Both wrong</button>`}</div></div>
+        <div style="margin:6px 0;color:var(--warning)">⚠ ${esc(it.reason)}</div>
+        <div class="stmt"><div><h3>Rules (${rule.length})</h3>${rule.map(stmt).join("") || '<span class="muted">nothing</span>'}</div>
+          <div><h3>LLM (${llm.length})</h3>${llm.map(stmt).join("") || '<span class="muted">nothing</span>'}</div></div></div>`;
+    }).join("") || `<div class="card muted">Queue is empty. Run <span class="mono">python -m fructus.pipeline llm</span> to send hard cases to the local model.</div>`;
+    document.querySelectorAll("button[data-d]").forEach((b) => (b.onclick = () => {
+      b.disabled = true;
+      fetch(`/api/review/${b.dataset.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: b.dataset.d }) }).then(load);
+    }));
+  });
+}
+load();
+</script>
+</body>
+</html>

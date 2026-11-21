@@ -1,0 +1,101 @@
+# How each market processes a cash dividend.
+#
+# These rules drive two things: deriving an ex-date when a filing doesn't state one,
+# and the "does the stated ex-date follow the market rule?" check.
+#
+# status: "unverified" = written from general knowledge, not yet checked against the
+# regulation or exchange rulebook cited. The UI shows this flag. Change to "verified"
+# only after reading the source.
+
+markets:
+  US:
+    name: United States
+    currency: USD
+    who_decides: "Board of directors declares each dividend. No shareholder vote."
+    typical_frequency: "Quarterly"
+    sequence: ["declared", "ex-date", "record date", "paid"]
+    ex_date_rule:
+      # settlement cycle drives ex vs record
+      - {from: 2017-09-05, to: 2024-05-27, rule: "ex = record - 1 business day (T+2 settlement)", offset_bdays: -1}
+      - {from: 2024-05-28, to: null, rule: "ex = record date (T+1 settlement)", offset_bdays: 0}
+    amount_known_before_ex: true
+    quirks:
+      - "Specials of 25% or more of the share price use different ex-date rules (ex-date after pay date)."
+      - "Declarations are usually in a press release furnished on Form 8-K, often inside the earnings release."
+    sources: ["SEC T+1 rule (Rule 15c6-1 amendments, effective 28 May 2024)", "FINRA Rule 11140"]
+    status: unverified
+
+  UK:
+    name: United Kingdom
+    currency: "GBP (many large companies declare in USD and pay in GBP by election)"
+    who_decides: "Board declares interims. A final dividend is recommended by the board and approved by shareholders at the AGM."
+    typical_frequency: "Semi-annual (interim + final); some large companies quarterly"
+    sequence: ["announced (with results)", "ex-date (Thursday)", "record date (Friday)", "currency/scrip election deadline", "paid"]
+    ex_date_rule:
+      - {from: 2014-10-06, to: null, rule: "ex = record - 1 business day (T+2); LSE dividend timetable puts ex on a Thursday", offset_bdays: -1}
+    amount_known_before_ex: true
+    quirks:
+      - "Exchange rate for USD-declared dividends paid in GBP/HKD is fixed and announced shortly before payment."
+      - "Scrip dividend alternative (shares instead of cash) at some companies."
+      - "Interim dividends can be cancelled by the board before payment: no binding debt until paid."
+    sources: ["London Stock Exchange Dividend Procedure Timetable", "Companies Act 2006 Part 23"]
+    status: unverified
+
+  DE:
+    name: Germany
+    currency: EUR
+    who_decides: "Management and supervisory boards propose; the AGM resolves the dividend."
+    typical_frequency: "Annual"
+    sequence: ["proposed (with annual results)", "AGM resolution", "ex-date (AGM + 1 business day)", "record date", "paid (AGM + 3 business days)"]
+    ex_date_rule:
+      - {from: 2017-01-01, to: null, rule: "ex = first business day after the AGM; pay = third business day after the AGM", offset_bdays: null}
+    amount_known_before_ex: true
+    quirks:
+      - "The amount is final only once the AGM votes: a 'proposed' dividend can still change."
+      - "Dividends paid from the tax contribution account are not subject to withholding tax."
+    sources: ["Aktiengesetz (AktG) section 58(4)"]
+    status: unverified
+
+  FR:
+    name: France
+    currency: EUR
+    who_decides: "Board proposes the final; the AGM approves. The board can pay interims (acomptes) during the year."
+    typical_frequency: "Annual, or quarterly interims plus a final"
+    sequence: ["proposed / board decision", "AGM (for finals)", "ex-date", "record date", "paid"]
+    ex_date_rule:
+      - {from: 2014-10-06, to: null, rule: "ex = record - 1 business day (T+2)", offset_bdays: -1}
+    amount_known_before_ex: true
+    quirks:
+      - "Some companies offer a scrip option; some pay a loyalty premium (dividende majoré) to long-term registered holders."
+    sources: ["Code de commerce L.232-12"]
+    status: unverified
+
+  JP:
+    name: Japan
+    currency: JPY
+    who_decides: "Board (if articles allow) or AGM resolves; companies publish their own dividend forecast in each earnings report and revise it."
+    typical_frequency: "Semi-annual (interim + year-end)"
+    sequence: ["company forecast (kessan tanshin)", "forecast revisions", "record date (period end, e.g. 31 Mar / 30 Sep)", "ex-date (1 business day before record)", "amount resolved (weeks after record)", "paid"]
+    ex_date_rule:
+      - {from: 2019-07-16, to: null, rule: "ex = record - 1 business day (T+2); record date is usually the fiscal period end", offset_bdays: -1}
+    amount_known_before_ex: false
+    quirks:
+      - "The stock goes ex BEFORE the final amount is decided. On the ex-date the only number available is the company's own forecast."
+      - "Commemorative (kinen) dividends mark anniversaries."
+    sources: ["JPX settlement cycle change (July 2019)", "TSE timely-disclosure rules (kessan tanshin dividend forecast section)"]
+    status: unverified
+
+  KR:
+    name: South Korea
+    currency: KRW
+    who_decides: "Board (quarterly / interim) or AGM (year-end)."
+    typical_frequency: "Annual historically; large banks and some industrials now quarterly"
+    sequence_before_2023: ["record date (31 Dec)", "ex-date (record - 1 business day)", "board proposal (Feb)", "AGM approves amount (Mar)", "paid (Apr)"]
+    sequence: ["board / AGM decides amount", "record date set AFTER the decision", "ex-date", "paid"]
+    ex_date_rule:
+      - {from: 2023-01-01, to: null, rule: "ex = record - 1 business day (T+2); since the 2023 reform companies may set the record date after the amount is decided", offset_bdays: -1}
+    amount_known_before_ex: "since 2023, if the company adopted the reform"
+    quirks:
+      - "Before the reform investors bought the right to a year-end dividend without knowing the amount (as in Japan)."
+    sources: ["Financial Services Commission dividend-procedure reform (Jan 2023)", "Commercial Act amendments"]
+    status: unverified

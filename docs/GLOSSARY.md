@@ -1,0 +1,27 @@
+# Glossary
+
+- **ADS / ADR**: American Depositary Share / Receipt. A US-traded certificate representing a fixed
+  number of a foreign company's shares (e.g. 1 HSBC ADS = 5 ordinary shares).
+- **AGM**: Annual General Meeting. Shareholders vote on final dividends in the UK, Germany, France and Japan.
+- **Declaration date**: when the board formally declares the dividend. Becomes public via a filing.
+- **Ex-date (ex-dividend date)**: first trading day on which a buyer does *not* get the dividend.
+  Set relative to the record date by the settlement cycle.
+- **Record date**: date on which you must be on the register to receive the dividend.
+- **Pay date**: when cash (or scrip shares) is delivered.
+- **T+1 / T+2**: settlement cycle, in business days after the trade. Under T+1 (US since 28 May 2024)
+  the ex-date equals the record date. Under T+2 it is one business day earlier.
+- **Interim / final**: UK, European and Japanese terms. Interims are declared by the board, and the
+  final is usually approved at the AGM.
+- **Special dividend**: a one-off payment outside the regular schedule.
+- **Variable dividend**: a payment that changes each period with a formula (e.g. a share of free cash flow).
+- **Scrip dividend**: new shares instead of cash, at the holder's election.
+- **Kessan tanshin**: Japanese summary earnings report. Includes the company's own dividend forecast.
+- **6-K / 8-K / 10-Q / 10-K / 20-F**: SEC forms. 8-K = current report (US). 6-K = foreign private
+  issuer report. 10-Q / 10-K = US quarterly / annual reports. 20-F = foreign annual report.
+- **XBRL**: machine-readable tagging in financial filings. `CommonStockDividendsPerShareDeclared`
+  is the US GAAP concept used for reconciliation.
+- **Knowledge time vs business time**: when a fact became public vs when the thing it describes happens.
+- **Point-in-time**: evaluating as of a past date using only what was known then. Avoids look-ahead leakage.
+- **Grounding**: checking that an LLM's claimed source text actually exists in the document.
+- **PRA**: Prudential Regulation Authority, the UK bank regulator. In March 2020 it asked large UK
+  banks to cancel dividends.

@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fructus · company</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/common.js"></script>
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <div class="muted" id="crumb"></div>
+  <h1 id="title">…</h1>
+  <p class="sub" id="lookfor"></p>
+  <div class="note" id="marketnote"></div>
+
+  <h2>Lifecycle</h2>
+  <div class="controls">
+    <label><b>As known on</b></label>
+    <input type="range" id="asof" min="0" max="100" value="100">
+    <span class="asof" id="asoflabel">today (all filings)</span>
+    <button id="reset">Show everything</button>
+    <label><input type="checkbox" id="adj"> split-adjusted</label>
+    <label title="Scale the axis to regular dividends; larger specials are pinned to the top edge"><input type="checkbox" id="fit"> fit regular dividends</label>
+  </div>
+  <div class="legend">
+    <span><span class="dot" style="background:var(--series-1)"></span>regular / interim / final</span>
+    <span><span class="dot" style="background:var(--series-2)"></span>special</span>
+    <span><span class="dot" style="background:var(--series-3)"></span>variable</span>
+    <span>│ announced → ◆ ex-date → ● paid</span>
+    <span>○ forecast / proposed</span>
+    <span>□ from XBRL only (dates unknown)</span>
+    <span style="color:var(--critical)">✕ cancelled · ┆ suspended</span>
+  </div>
+  <div class="chart" id="chart"><div class="tip" id="tip"></div></div>
+  <p class="muted" style="font-size:12px;margin:4px 2px">Each line runs from the day the dividend was first announced (knowledge time) to the day it was paid (business time).
+    Drag the slider to replay what the market knew on any date: later filings disappear, and the events are rebuilt from the versions public at that time.</p>
+
+  <div class="two">
+    <div>
+      <h2>Events <span class="muted" id="evcount" style="font-weight:400;font-size:13px"></span></h2>
+      <div class="scroll"><table id="events"><thead><tr><th>Kind</th><th>Status</th><th class="num">Amount</th><th>Ex</th><th>Record</th><th>Pay</th><th>First seen</th><th class="num">Ver.</th><th></th></tr></thead><tbody></tbody></table></div>
+      <h2>Company-level checks</h2>
+      <div class="card" id="cochecks"></div>
+    </div>
+    <div>
+      <h2>Event detail</h2>
+      <div class="card" id="detail"><span class="muted">Click an event, or a marker on the chart.</span></div>
+    </div>
+  </div>
+  <div id="foot"></div>
+</main>
+<script>
+$("#nav").innerHTML = nav("");
+$("#foot").innerHTML = FOOTER;
+const ticker = location.pathname.split("/").pop().toUpperCase();
+let full = null, view = null, selected = null, range = null;
+
+const DAY = 86400000;
+const toD = (s) => new Date(s + "T00:00:00Z");
+const iso = (d) => d.toISOString().slice(0, 10);
+
+api(`/api/companies/${ticker}`).then((d) => {
+  full = d; view = d;
+  const c = d.company, m = d.market;
+  document.title = `fructus · ${c.ticker}`;
+  $("#crumb").innerHTML = `<a href="/">Companies</a> / ${MARKET_NAME[c.market]}`;
+  $("#title").innerHTML = `<span class="mono" style="font-size:20px">${c.ticker}</span> ${esc(c.name)}`;
+  $("#lookfor").textContent = "Why it's here: " + c.look_for;
+  $("#marketnote").innerHTML = `<b>${esc(m.name)}:</b> ${esc(m.who_decides)} <span class="muted">Ex-date rule:</span>
+    ${esc(m.ex_date_rule[m.ex_date_rule.length - 1].rule)}. <a href="/markets">Compare markets →</a>`;
+  const dates = d.events.flatMap((e) => [e.first_seen, e.pay_date, e.ex_date]).filter(Boolean).sort();
+  const today = iso(new Date());
+  range = { lo: toD(dates[0] || today), hi: toD([dates[dates.length - 1] || today, today].sort()[1]) };
+  const span = Math.round((toD(today) - range.lo) / DAY);
+  const slider = $("#asof");
+  slider.max = span; slider.value = span;
+  let timer;
+  slider.oninput = () => {
+    const day = iso(new Date(range.lo.getTime() + slider.value * DAY));
+    $("#asoflabel").textContent = +slider.value === span ? "today (all filings)" : day;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (+slider.value === span) { view = full; render(); return; }
+      api(`/api/companies/${ticker}?as_of=${day}`).then((v) => { view = v; render(); });
+    }, 120);
+  };
+  $("#reset").onclick = () => { slider.value = span; slider.oninput(); };
+  $("#adj").checked = !!(c.splits && c.splits.length);
+  $("#adj").onchange = render;
+  const reg = d.events.filter((e) => e.amount != null && e.kind !== "special").map((e) => e.amount);
+  const spc = d.events.filter((e) => e.amount != null && e.kind === "special").map((e) => e.amount);
+  $("#fit").checked = spc.length > 0 && reg.length > 0 && Math.max(...spc) > 3 * Math.max(...reg);
+  $("#fit").onchange = render;
+  render();
+  window.addEventListener("resize", render);
+});
+
+function amountOf(e) { return $("#adj").checked && e.split_adj_amount != null ? e.split_adj_amount : e.amount; }
+
+function render() {
+  drawChart();
+  drawTable();
+  drawCompanyChecks();
+  if (selected) showDetail(selected);
+}
+
+function drawChart() {
+  const el = $("#chart"), tip = $("#tip");
+  const W = el.clientWidth, H = 340, P = { l: 58, r: 18, t: 18, b: 30 };
+  const evs = view.events;
+  const asof = view.as_of ? toD(view.as_of) : null;
+  const x0 = range.lo.getTime() - 20 * DAY, x1 = range.hi.getTime() + 25 * DAY;
+  const X = (d) => P.l + ((toD(d).getTime() - x0) / (x1 - x0)) * (W - P.l - P.r);
+  // y-scale: one currency per chart. Use the most common currency; other-currency events are listed in the table only.
+  const ccyCount = {};
+  full.events.forEach((e) => e.currency && (ccyCount[e.currency] = (ccyCount[e.currency] || 0) + 1));
+  const ccy = Object.entries(ccyCount).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const plotted = evs.filter((e) => e.amount != null && e.currency === ccy);
+  const fit = $("#fit").checked;
+  const dmax = Math.max(...full.events.filter((e) => e.amount != null && e.currency === ccy && !(fit && e.kind === "special")).map(amountOf), 0.01);
+  const raw = dmax / 4, mag = 10 ** Math.floor(Math.log10(raw));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw);
+  const ymax = Math.ceil((dmax * 1.05) / step) * step;
+  const Y = (v) => H - P.b - (v / ymax) * (H - P.t - P.b);
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" role="img" aria-label="Dividend lifecycle chart for ${ticker}">`;
+  // grid + y labels
+  for (let v = 0; v <= ymax + 1e-9; v += step) {
+    const yy = Y(v);
+    s += `<line x1="${P.l}" x2="${W - P.r}" y1="${yy}" y2="${yy}" stroke="var(--grid)" />`;
+    s += `<text x="${P.l - 6}" y="${yy + 4}" text-anchor="end">${money(v, ccy)}</text>`;
+  }
+  // x year ticks
+  for (let y = range.lo.getUTCFullYear(); y <= range.hi.getUTCFullYear() + 1; y++) {
+    const xx = X(`${y}-01-01`);
+    if (xx < P.l || xx > W - P.r) continue;
+    s += `<line x1="${xx}" x2="${xx}" y1="${P.t}" y2="${H - P.b}" stroke="var(--grid)" />`;
+    s += `<text x="${xx + 3}" y="${H - P.b + 16}">${y}</text>`;
+  }
+  // today + as-of lines
+  const today = iso(new Date());
+  s += `<line x1="${X(today)}" x2="${X(today)}" y1="${P.t}" y2="${H - P.b}" stroke="var(--text-muted)" stroke-dasharray="2 3" />`;
+  s += `<text x="${X(today) - 4}" y="${H - P.b - 6}" text-anchor="end">today</text>`;
+  if (asof) {
+    s += `<rect x="${X(view.as_of)}" y="${P.t}" width="${Math.max(0, W - P.r - X(view.as_of))}" height="${H - P.t - P.b}" fill="var(--surface-2)" opacity=".7" />`;
+    s += `<line x1="${X(view.as_of)}" x2="${X(view.as_of)}" y1="${P.t}" y2="${H - P.b}" stroke="var(--accent)" stroke-width="2" />`;
+    s += `<text x="${X(view.as_of) + 4}" y="${P.t + 10}" style="fill:var(--accent);font-weight:600">as known on ${view.as_of}</text>`;
+  }
+  // suspensions / policy statements
+  evs.filter((e) => e.kind === "policy").forEach((e) => {
+    const xx = X(e.first_seen);
+    s += `<g class="hit" data-id="${e.id}"><line x1="${xx}" x2="${xx}" y1="${P.t}" y2="${H - P.b}" stroke="var(--critical)" stroke-width="2" stroke-dasharray="4 3" />
+      <text x="${xx + 4}" y="${H - P.b - 6}" style="fill:var(--critical);font-weight:600">${e.status}</text>
+      <rect x="${xx - 6}" y="${P.t}" width="12" height="${H - P.t - P.b}" fill="transparent" /></g>`;
+  });
+  // events
+  plotted.forEach((e) => {
+    const v = amountOf(e), col = kindColor(e.kind);
+    const clipped = v > ymax;
+    const yy = clipped ? P.t + 8 : Y(v);
+    const a = X(e.first_seen), p = e.pay_date ? X(e.pay_date) : null, x = e.ex_date ? X(e.ex_date) : null;
+    const soft = e.status === "forecast" || e.status === "proposed";
+    const end = p ?? x ?? a;
+    s += `<g class="hit" data-id="${e.id}" style="cursor:pointer">`;
+    s += `<line x1="${a}" x2="${end}" y1="${yy}" y2="${yy}" stroke="${col}" stroke-width="2" opacity="${soft ? .5 : .75}" ${soft ? 'stroke-dasharray="3 3"' : ""}/>`;
+    s += `<line x1="${a}" x2="${a}" y1="${yy - 5}" y2="${yy + 5}" stroke="${col}" stroke-width="2" />`;
+    if (x != null) s += `<path d="M${x} ${yy - 5} L${x + 5} ${yy} L${x} ${yy + 5} L${x - 5} ${yy} Z" fill="${e.ex_date_derived ? "var(--surface-1)" : col}" stroke="${col}" stroke-width="1.5" />`;
+    if (e.status === "cancelled") {
+      const cx = p ?? a;
+      s += `<path d="M${cx - 6} ${yy - 6} L${cx + 6} ${yy + 6} M${cx + 6} ${yy - 6} L${cx - 6} ${yy + 6}" stroke="var(--critical)" stroke-width="2.5" />`;
+      s += `<text x="${cx + 8}" y="${yy - 7}" style="fill:var(--critical);font-weight:600">cancelled</text>`;
+    } else if (p != null) {
+      s += `<circle cx="${p}" cy="${yy}" r="5" fill="${soft ? "var(--surface-1)" : col}" stroke="${soft ? col : "var(--surface-1)"}" stroke-width="2" />`;
+    } else if (soft) {
+      s += `<circle cx="${a}" cy="${yy}" r="5" fill="var(--surface-1)" stroke="${col}" stroke-width="2" />`;
+    } else if (e.versions.every((v) => v.method === "xbrl")) {
+      s += `<rect x="${a - 4}" y="${yy - 4}" width="8" height="8" fill="var(--surface-1)" stroke="${col}" stroke-width="2" />`;
+    }
+    if (clipped) s += `<path d="M${p ?? a} ${yy - 14} l-5 7 h10 z" fill="${col}" />`;
+    if (e.kind === "special" && !soft) {
+      const lx = p ?? a, right = lx > W - 140;
+      s += `<text x="${right ? lx - 10 : lx + 8}" y="${yy + 4}" text-anchor="${right ? "end" : "start"}">special ${money(e.amount, e.currency)}${clipped ? " (off scale)" : ""}</text>`;
+    }
+    s += `<rect x="${Math.min(a, end) - 6}" y="${yy - 9}" width="${Math.abs(end - a) + 12}" height="18" fill="transparent" /></g>`;
+  });
+  s += `</svg>`;
+  const other = full.events.filter((e) => e.amount != null && e.currency && e.currency !== ccy).length;
+  el.innerHTML = s + (other ? `<div class="muted" style="font-size:12px;padding:0 10px 8px">${other} event(s) in other currencies are in the table, not on this ${ccy} axis.</div>` : "");
+  el.appendChild(tip);
+  el.querySelectorAll(".hit").forEach((g) => {
+    const e = view.events.find((x) => x.id === +g.dataset.id);
+    g.onmousemove = (ev) => {
+      const r = el.getBoundingClientRect();
+      tip.style.display = "block";
+      tip.style.left = Math.min(ev.clientX - r.left + 14, r.width - 300) + "px";
+      tip.style.top = (ev.clientY - r.top + 14) + "px";
+      tip.innerHTML = `<b>${e.kind} · ${money(e.amount, e.currency)}</b> <span class="pill ${e.status}">${e.status}</span><br>
+        announced ${e.first_seen}<br>ex ${e.ex_date ?? "—"}${e.ex_date_derived ? " (derived)" : ""} · record ${e.record_date ?? "—"} · pay ${e.pay_date ?? "—"}<br>
+        <span class="muted">${e.versions.length} version(s). Click for history.</span>`;
+    };
+    g.onmouseleave = () => (tip.style.display = "none");
+    g.onclick = () => { selected = e.id; showDetail(e.id); drawTable(); };
+  });
+}
+
+function drawTable() {
+  const evs = [...view.events].reverse();
+  $("#evcount").textContent = `· ${evs.length}${view.as_of ? " known on " + view.as_of : ""}`;
+  $("#events tbody").innerHTML = evs.map((e) => {
+    const flags = e.checks.filter((k) => k.result === "fail" || k.result === "warn").length;
+    return `<tr class="ev ${e.id === selected ? "sel" : ""}" data-id="${e.id}">
+      <td><span class="dot" style="background:${e.kind === "policy" ? "var(--critical)" : kindColor(e.kind)}"></span>${e.kind}</td>
+      <td><span class="pill ${e.status}">${e.status}</span></td>
+      <td class="num">${money(e.amount, e.currency)}${e.unit === "per_ads" ? " /ADS" : ""}</td>
+      <td class="mono ${e.ex_date_derived ? "derived" : ""}" title="${e.ex_date_derived ? "derived from the market rule" : "stated in a filing"}">${e.ex_date ?? ""}</td>
+      <td class="mono">${e.record_date ?? ""}</td><td class="mono">${e.pay_date ?? ""}</td>
+      <td class="mono">${e.first_seen}</td><td class="num">${e.versions.length}</td>
+      <td>${flags ? `<span style="color:var(--warning)" title="${flags} check(s) need attention">⚠</span>` : ""}</td></tr>`;
+  }).join("") || `<tr><td colspan=9 class="muted">Nothing public yet on this date.</td></tr>`;
+  document.querySelectorAll("tr.ev").forEach((tr) => (tr.onclick = () => { selected = +tr.dataset.id; showDetail(selected); drawTable(); }));
+}
+
+function showDetail(id) {
+  const e = view.events.find((x) => x.id === id) || full.events.find((x) => x.id === id);
+  if (!e) return;
+  const v = e.versions.map((v) => `<li class="${v.change.split(" ")[0]}">
+      <div class="when">${v.known_at} · <b>${v.change}</b> · ${v.form} ${v.method === "llm" ? "(LLM, reviewed)" : v.method === "xbrl" ? "(XBRL fact)" : ""}</div>
+      <div>${v.amount != null ? money(v.amount, v.currency) : ""} ${v.status}${v.record_date ? " · record " + v.record_date : ""}${v.pay_date ? " · pay " + v.pay_date : ""}${v.ex_date ? " · ex " + v.ex_date : ""}</div>
+      <div class="quote">${esc(v.quote)}</div>
+      <a href="${v.url}" target="_blank" rel="noopener">${esc(v.title || v.form)} · ${v.accession} ↗</a></li>`).join("");
+  const checks = e.checks.map((k) => `<div class="check"><span class="r ${k.result}">${k.result}</span>${k.check_name.replace(/_/g, " ")}: <span class="muted">${esc(k.detail)}</span></div>`).join("") || `<span class="muted">No checks apply.</span>`;
+  $("#detail").innerHTML = `<div style="font-size:16px;font-weight:650">${e.kind} ${money(e.amount, e.currency)}
+      <span class="pill ${e.status}">${e.status}</span></div>
+    <div class="muted mono" style="margin:4px 0 10px">ex ${e.ex_date ?? "—"}${e.ex_date_derived ? " (derived from market rule)" : ""} · record ${e.record_date ?? "—"} · pay ${e.pay_date ?? "—"}
+      ${e.split_adj_amount != null && Math.abs(e.split_adj_amount - e.amount) > 1e-9 ? `<br>split-adjusted: ${money(e.split_adj_amount, e.currency)}` : ""}</div>
+    <h3>Version history (knowledge time)</h3><ul class="versions">${v}</ul>
+    <h3>Checks</h3>${checks}
+    ${funnel(e)}`;
+}
+
+function funnel(e) {
+  const f = e.forecasts.filter((x) => x.model === "annual_raise" || x.model === "no_change");
+  if (!f.length) return "";
+  const W = 420, H = 150, P = { l: 52, r: 12, t: 12, b: 26 };
+  const vals = f.map((x) => x.predicted).concat([f[0].actual]);
+  const lo = Math.min(...vals) * 0.97, hi = Math.max(...vals) * 1.03;
+  const Y = (v) => H - P.b - ((v - lo) / (hi - lo || 1)) * (H - P.t - P.b);
+  const X = (h) => P.l + ((4 - h) / 3) * (W - P.l - P.r);
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Forecast convergence">`;
+  s += `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(f[0].actual)}" y2="${Y(f[0].actual)}" stroke="var(--text-primary)" stroke-width="1.5" />`;
+  s += `<text x="${W - P.r}" y="${Y(f[0].actual) - 5}" text-anchor="end">declared ${money(f[0].actual, e.currency)}</text>`;
+  [["no_change", "var(--text-muted)"], ["annual_raise", "var(--series-1)"]].forEach(([m, col]) => {
+    const pts = f.filter((x) => x.model === m).sort((a, b) => b.horizon - a.horizon);
+    s += `<polyline fill="none" stroke="${col}" stroke-width="2" points="${pts.map((p) => `${X(p.horizon)},${Y(p.predicted)}`).join(" ")}" />`;
+    pts.forEach((p) => (s += `<circle cx="${X(p.horizon)}" cy="${Y(p.predicted)}" r="4" fill="${col}" stroke="var(--surface-1)" stroke-width="2"><title>${m}: ${money(p.predicted, e.currency)} made ${p.made_at} (${p.horizon} ahead)</title></circle>`));
+  });
+  for (let h = 1; h <= 4; h++) s += `<text x="${X(h)}" y="${H - 8}" text-anchor="middle">${h} ahead</text>`;
+  s += `<text x="${P.l - 6}" y="${Y(hi / 1.03) + 4}" text-anchor="end">${money(hi / 1.03, e.currency)}</text><text x="${P.l - 6}" y="${Y(lo / 0.97) + 4}" text-anchor="end">${money(lo / 0.97, e.currency)}</text>`;
+  s += `</svg>`;
+  return `<h3>Baseline forecasts for this dividend</h3>
+    <div class="legend"><span><span class="dot" style="background:var(--text-muted)"></span>no change</span><span><span class="dot" style="background:var(--series-1)"></span>annual raise</span></div>${s}
+    <div class="muted" style="font-size:12px">Each point is a forecast made 1–4 dividends before this one, using only filings public then (split-adjusted).</div>`;
+}
+
+function drawCompanyChecks() {
+  const ks = full.company_checks;
+  const gaps = ks.filter((k) => k.check_name === "coverage_gap");
+  const recon = ks.filter((k) => k.check_name === "xbrl_recon");
+  let h = "";
+  if (recon.length) {
+    const pass = recon.filter((k) => k.result === "pass").length;
+    h += `<div class="check"><b>XBRL reconciliation:</b> ${pass}/${recon.length} quarters agree with the issuer's own financial data.</div>`;
+    recon.filter((k) => k.result !== "pass").slice(0, 8).forEach((k) => (h += `<div class="check"><span class="r ${k.result}">${k.result}</span><span class="muted">${esc(k.detail)}</span></div>`));
+  }
+  gaps.forEach((k) => (h += `<div class="check"><span class="r ${k.result}">${k.result}</span>coverage gap: <span class="muted">${esc(k.detail)}</span></div>`));
+  $("#cochecks").innerHTML = h || `<span class="muted">No company-level findings.</span>`;
+}
+</script>
+</body>
+</html>

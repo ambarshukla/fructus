@@ -1,0 +1,84 @@
+"""Extractor tests. Sentences are paraphrased from the shapes seen in real filings."""
+
+from fructus.resolve import bday_shift, derive_ex
+from fructus.rules import extract, find_amounts, find_dates
+
+
+def one(text, market="US"):
+    out = [s for s in extract(text, market) if s.status != "mention"]
+    assert len(out) == 1, out
+    return out[0]
+
+
+def test_us_special_with_dates():
+    s = one("The Board of Directors has declared a special cash dividend of $15.00 per share. "
+            "The dividend is payable on January 12, 2024, to shareholders of record as of the close of business on December 28, 2023.")
+    assert (s.kind, s.status, s.amount, s.currency) == ("special", "declared", 15.0, "USD")
+    assert (s.record_date, s.pay_date) == ("2023-12-28", "2024-01-12")
+
+
+def test_uk_dates_day_first_and_ex_date():
+    s = one("The Directors have approved a second interim dividend for 2025 of $0.10 per ordinary share. "
+            "The dividend will be payable on 26 September 2025 to holders of record on 15 August 2025. "
+            "The ex-dividend date is 14 August 2025.", "UK")
+    assert (s.kind, s.ex_date, s.record_date, s.pay_date) == ("interim", "2025-08-14", "2025-08-15", "2025-09-26")
+
+
+def test_lookahead_stops_at_next_amount():
+    out = extract("The Board declared a quarterly dividend of $0.50 per share.\n"
+                  "The Board also declared a dividend of $0.60 per share payable on March 1, 2025 to holders of record on February 1, 2025.")
+    first = [s for s in out if s.amount == 0.5][0]
+    assert first.pay_date is None
+
+
+def test_cancellation_needs_dividend_nearby():
+    assert not [s for s in extract("Fees generated from issuance and cancellation of ADSs, a dividend fee has been introduced.", "UK")
+                if s.status == "cancelled"]
+    s = [s for s in extract("The Board has decided to cancel the fourth interim dividend for 2019 of $0.21 per ordinary share.", "UK")
+         if s.status == "cancelled"]
+    assert s and s[0].amount == 0.21
+
+
+def test_status_only_suspension():
+    s = [x for x in extract("The company will suspend its dividend until further notice.") if x.status == "suspended"]
+    assert s and s[0].amount is None
+
+
+def test_pence_yen_won():
+    assert find_amounts("a final dividend of 5.5p per ordinary share")[0][1:3] == (0.055, "GBP")
+    assert find_amounts("year-end dividend of 50 yen per share")[0][1:3] == (50.0, "JPY")
+    assert find_amounts("a cash dividend of KRW 1,000 per common share")[0][1:3] == (1000.0, "KRW")
+
+
+def test_annualised_amount_is_not_a_dividend():
+    # found by the XBRL reconciliation on real data
+    out = extract("The Board also declared a quarterly cash dividend, including a quarterly increase from 57 to 65 cents "
+                  "per share, or $2.60 per share on an annualized basis.")
+    assert [s.amount for s in out] == [0.65]
+
+
+def test_totals_are_not_per_share():
+    assert find_amounts("dividends of $1.27 billion were paid") == []
+
+
+def test_ads_and_preference_excluded():
+    assert not [s for s in extract("The dividend of $0.50 per ADS will be payable on 20 November 2019.", "UK") if s.amount]
+    assert not extract("A quarterly dividend of $15.50 per 6.20% non-cumulative preference share is payable on 15 December 2019.", "UK")
+
+
+def test_hard_wrapped_plain_text_filing():
+    text = ("The Board has therefore met and, in response to the request, has cancelled the fourth\n"
+            "interim dividend of US$0.21 per ordinary share, which was scheduled to\n"
+            "be paid on 14 April 2020.\n")
+    s = [x for x in extract(text, "UK") if x.status == "cancelled"]
+    assert s and (s[0].amount, s[0].pay_date) == (0.21, "2020-04-14")
+
+
+def test_dates():
+    assert [d for _, d in find_dates("March 31, 2025 and 1 April 2025 and 2025-04-02")] == ["2025-03-31", "2025-04-01", "2025-04-02"]
+
+
+def test_ex_date_rule_by_settlement_cycle():
+    assert derive_ex("US", "2024-05-10") == "2024-05-09"   # T+2: one business day before record
+    assert derive_ex("US", "2024-06-10") == "2024-06-10"   # T+1: ex = record
+    assert bday_shift("2025-08-18", -1) == "2025-08-15"    # Monday -> Friday

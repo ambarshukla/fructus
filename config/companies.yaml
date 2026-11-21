@@ -1,0 +1,108 @@
+# Companies tracked, and the filing windows scanned for each.
+#
+# form:     8-K (US domestic issuers) or 6-K (foreign private issuers furnishing
+#           home-market announcements to the SEC).
+# windows:  [start, end] filing-date ranges to scan. Kept narrow on purpose: some
+#           6-K filers furnish 300+ documents a year.
+# look_for: what made the company interesting. Written before the data was pulled
+#           and NOT treated as fact: the timeline shows what the filings say.
+# splits:   share splits that change per-share history (ratio = new shares per old).
+#           Detected splits are also extracted from filings; these are the expected ones.
+
+companies:
+  # ---------------- United States (8-K) ----------------
+  - {ticker: COST, cik: 909832, name: Costco Wholesale, market: US, form: 8-K,
+     windows: [[2017-01-01, 2026-12-31]],
+     look_for: "Large special dividends on top of a steadily rising quarterly dividend"}
+  - {ticker: AAPL, cik: 320193, name: Apple, market: US, form: 8-K,
+     windows: [[2019-01-01, 2026-12-31]],
+     look_for: "Annual raise each spring; 4-for-1 split in 2020 changes per-share history",
+     splits: [{date: 2020-08-31, ratio: 4}]}
+  - {ticker: NVDA, cik: 1045810, name: NVIDIA, market: US, form: 8-K,
+     windows: [[2022-01-01, 2026-12-31]],
+     look_for: "10-for-1 split in 2024 alongside a per-share dividend change",
+     splits: [{date: 2024-06-10, ratio: 10}]}
+  - {ticker: META, cik: 1326801, name: Meta Platforms, market: US, form: 8-K,
+     windows: [[2023-06-01, 2026-12-31]],
+     look_for: "First-ever dividend (initiation) in 2024"}
+  - {ticker: GOOGL, cik: 1652044, name: Alphabet, market: US, form: 8-K,
+     windows: [[2023-09-01, 2026-12-31]],
+     look_for: "First-ever dividend (initiation) in 2024"}
+  - {ticker: DIS, cik: 1744489, name: Walt Disney, market: US, form: 8-K,
+     windows: [[2019-03-01, 2026-12-31]],
+     look_for: "Semi-annual dividend stopped in 2020, reinstated later"}
+  - {ticker: BA, cik: 12927, name: Boeing, market: US, form: 8-K,
+     windows: [[2019-06-01, 2026-12-31]],
+     look_for: "Dividend suspended in March 2020"}
+  - {ticker: GE, cik: 40545, name: General Electric, market: US, form: 8-K,
+     windows: [[2017-06-01, 2026-12-31]],
+     look_for: "Cut to a penny in 2018, 1-for-8 reverse split in 2021, spin-offs",
+     splits: [{date: 2021-08-02, ratio: 0.125}]}
+  - {ticker: INTC, cik: 50863, name: Intel, market: US, form: 8-K,
+     windows: [[2022-06-01, 2026-12-31]],
+     look_for: "Cut in 2023, suspended in 2024"}
+  - {ticker: T, cik: 732717, name: "AT&T", market: US, form: 8-K,
+     windows: [[2021-06-01, 2026-12-31]],
+     look_for: "Dividend reset after the 2022 WarnerMedia spin-off"}
+  - {ticker: MMM, cik: 66740, name: 3M, market: US, form: 8-K,
+     windows: [[2023-01-01, 2026-12-31]],
+     look_for: "Dividend reset after the 2024 health-care spin-off"}
+  - {ticker: DVN, cik: 1090012, name: Devon Energy, market: US, form: 8-K,
+     windows: [[2020-09-01, 2026-12-31]],
+     look_for: "Fixed-plus-variable dividend framework: the amount changes every quarter"}
+  - {ticker: WBA, cik: 1618921, name: Walgreens Boots Alliance, market: US, form: 8-K,
+     windows: [[2023-06-01, 2026-12-31]],
+     look_for: "Cut in 2024, then suspended"}
+
+  # ---------------- United Kingdom (6-K, descriptive titles) ----------------
+  - {ticker: HSBC, cik: 1089113, name: HSBC Holdings, market: UK, form: 6-K,
+     windows: [[2019-10-01, 2020-06-30], [2025-01-01, 2026-12-31]],
+     look_for: "2020: declared dividend cancelled at the regulator's request; today: quarterly interims with a currency election"}
+  - {ticker: BCS, cik: 312069, name: Barclays, market: UK, form: 6-K,
+     windows: [[2020-01-01, 2020-12-31]],
+     look_for: "2020: final dividend cancelled at the regulator's request"}
+  - {ticker: LYG, cik: 1160106, name: Lloyds Banking Group, market: UK, form: 6-K,
+     windows: [[2020-01-01, 2020-12-31]],
+     look_for: "2020: final dividend cancelled at the regulator's request"}
+  - {ticker: BP, cik: 313807, name: BP, market: UK, form: 6-K,
+     windows: [[2020-01-01, 2021-03-31]],
+     look_for: "2020: dividend halved"}
+  - {ticker: SHEL, cik: 1306965, name: Shell, market: UK, form: 6-K,
+     windows: [[2020-01-01, 2021-03-31]],
+     look_for: "2020: dividend cut by about two-thirds"}
+
+  # ---------------- Germany (6-K) ----------------
+  - {ticker: SAP, cik: 1000184, name: SAP, market: DE, form: 6-K,
+     windows: [[2021-01-01, 2026-12-31]],
+     look_for: "One annual dividend approved at the AGM; an anniversary special in 2022"}
+  - {ticker: DB, cik: 1159508, name: Deutsche Bank, market: DE, form: 6-K,
+     windows: [[2022-01-01, 2026-12-31]],
+     look_for: "Dividend resumed after several years without one"}
+
+  # ---------------- France (6-K) ----------------
+  - {ticker: TTE, cik: 879764, name: TotalEnergies, market: FR, form: 6-K,
+     windows: [[2021-06-01, 2026-12-31]],
+     look_for: "Quarterly interim dividends plus a final, and a special in 2022"}
+  - {ticker: SNY, cik: 1121404, name: Sanofi, market: FR, form: 6-K,
+     windows: [[2022-01-01, 2026-12-31]],
+     look_for: "One annual dividend, proposed by the board and voted at the AGM"}
+
+  # ---------------- Japan (6-K) ----------------
+  - {ticker: TM, cik: 1094517, name: Toyota Motor, market: JP, form: 6-K,
+     windows: [[2022-01-01, 2026-12-31]],
+     look_for: "Interim and year-end dividends; the company publishes and revises its own dividend forecast"}
+  - {ticker: SONY, cik: 313838, name: Sony Group, market: JP, form: 6-K,
+     windows: [[2023-01-01, 2026-12-31]],
+     look_for: "Semi-annual dividends, company forecasts, 5-for-1 split in 2024",
+     splits: [{date: 2024-10-01, ratio: 5}]}
+
+  # ---------------- South Korea (6-K) ----------------
+  - {ticker: KB, cik: 1445930, name: KB Financial Group, market: KR, form: 6-K,
+     windows: [[2022-01-01, 2026-12-31]],
+     look_for: "Moved to quarterly dividends; 2023 reform lets the amount be set before the record date"}
+  - {ticker: SHG, cik: 1263043, name: Shinhan Financial Group, market: KR, form: 6-K,
+     windows: [[2022-01-01, 2026-12-31]],
+     look_for: "Quarterly dividends and the record-date reform"}
+  - {ticker: PKX, cik: 889132, name: POSCO Holdings, market: KR, form: 6-K,
+     windows: [[2023-01-01, 2026-12-31]],
+     look_for: "Quarterly dividends from a Korean industrial"}

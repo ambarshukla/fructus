@@ -1,0 +1,10 @@
+# local only
+CLAUDE.md
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# fetched filings and the local database are rebuilt by the pipeline
+data/

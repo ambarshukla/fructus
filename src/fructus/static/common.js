@@ -1,0 +1,24 @@
+// Shared helpers for all pages.
+const $ = (sel, root = document) => root.querySelector(sel);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const api = (path) => fetch(path).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
+
+const CCY = { USD: "$", GBP: "£", EUR: "€", JPY: "¥", KRW: "₩" };
+function money(amount, ccy) {
+  if (amount == null) return "—";
+  const sym = CCY[ccy] ?? (ccy ? ccy + " " : "");
+  const digits = ccy === "JPY" || ccy === "KRW" ? (amount % 1 ? 2 : 0) : (amount < 0.1 ? 4 : amount < 1 ? 3 : 2);
+  return sym + amount.toLocaleString(undefined, { minimumFractionDigits: Math.min(digits, 2), maximumFractionDigits: digits });
+}
+const KIND_COLOR = { special: "var(--series-2)", variable: "var(--series-3)" };
+const kindColor = (k) => KIND_COLOR[k] ?? "var(--series-1)";
+const MARKET_NAME = { US: "United States", UK: "United Kingdom", DE: "Germany", FR: "France", JP: "Japan", KR: "South Korea" };
+
+function nav(active) {
+  const links = [["/", "Companies"], ["/markets", "Markets"], ["/review", "Review queue"], ["/docs", "API"]];
+  return `<header class="top"><a class="brand" href="/">fructus<span>dividend lifecycles from primary filings</span></a>
+    <nav>${links.map(([h, t]) => `<a href="${h}" class="${h === active ? "on" : ""}">${t}</a>`).join("")}</nav></header>`;
+}
+const FOOTER = `<footer>Independent personal project. Built from public SEC EDGAR filings (8-K, 10-Q, 10-K, 6-K) and
+  issuers' XBRL data; no proprietary data. Extraction is automated and can be wrong: every number links to the filing it came from.
+  Forecasts are naive baselines for illustration, not investment advice.</footer>`;

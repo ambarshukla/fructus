@@ -1,0 +1,32 @@
+[project]
+name = "fructus"
+version = "0.1.0"
+description = "Dividend lifecycle explorer built from primary regulatory filings (SEC EDGAR 8-K / 6-K)"
+requires-python = ">=3.12"
+# Versions pinned to wheels known to load on the development machine (see README "Running locally").
+dependencies = [
+    "fastapi==0.143.2",
+    "pydantic==2.14.1",
+    "pydantic_core==2.50.1",
+    "starlette==1.8.0",
+    "uvicorn==0.54.0",
+    "httpx==0.28.1",
+    "pyyaml==6.0.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.1.1"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+fructus = ["static/*"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
