@@ -93,6 +93,12 @@ def test_japan_resolution_table():
         ("declared", "2025-03-31", "2025-05-26"), ("proposed", "2026-03-31", "2026-05-26")]
 
 
+def test_share_cancellation_is_not_dividend_cancellation():
+    for s in ["The cancellation of these shares constitutes the cancellation of treasury shares acquired within the limits of profits available for dividends.",
+              "Shareholder return policies, including a progressive dividend policy, and the acquisition and/or cancellation of treasury shares."]:
+        assert not [x for x in extract(s, "KR") if x.status == "cancelled"]
+
+
 def test_dates():
     assert [d for _, d in find_dates("March 31, 2025 and 1 April 2025 and 2025-04-02")] == ["2025-03-31", "2025-04-01", "2025-04-02"]
 

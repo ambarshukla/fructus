@@ -60,6 +60,9 @@ def ingest(tickers: list[str] | None = None, refresh: bool = False, log=print) -
                 log(f"  ! {c['ticker']} {f['accession']}: {e}")
                 continue
             mentions = bool(DIVIDEND_HINT.search(text))
+            # extract BEFORE opening the write transaction: on a large annual report this takes seconds,
+            # and holding the lock that long blocks the API and a concurrent LLM run
+            extracted = rules.extract(text, c["market"]) if mentions else []
             con.execute("DELETE FROM statements WHERE accession=? AND method='rule'", (f["accession"],))
             con.execute(
                 "INSERT OR REPLACE INTO filings VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -70,7 +73,7 @@ def ingest(tickers: list[str] | None = None, refresh: bool = False, log=print) -
             n_new += 1
             if mentions:
                 n_div += 1
-                for st in rules.extract(text, c["market"]):
+                for st in extracted:
                     d = st.as_dict()
                     con.execute(
                         "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,"
@@ -95,10 +98,12 @@ def reparse(log=print) -> int:
     con = connect()
     cos = {c["ticker"]: c for c in companies()}
     n = 0
-    con.execute("DELETE FROM statements WHERE method='rule'")
+    # commit per filing: one long transaction would lock out a concurrent ingest or LLM run
     for f in con.execute("SELECT accession, ticker, cik FROM filings WHERE mentions_dividend=1").fetchall():
         text, _ = sec.filing_text(f["cik"], f["accession"])
-        for st in rules.extract(text, cos[f["ticker"]]["market"]):
+        extracted = rules.extract(text, cos[f["ticker"]]["market"])
+        con.execute("DELETE FROM statements WHERE accession=? AND method='rule'", (f["accession"],))
+        for st in extracted:
             d = st.as_dict()
             con.execute(
                 "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,"
@@ -107,7 +112,7 @@ def reparse(log=print) -> int:
                  d["unit"], d["ex_date"], d["record_date"], d["pay_date"], d["quote"], 1, d["confidence"]),
             )
             n += 1
-    con.commit()
+        con.commit()
     log(f"reparsed: {n} rule statements")
     from .llm import rereview
     rereview(con, log)

@@ -57,6 +57,12 @@ the point-in-time evaluation harness. A real model needs features this project d
 (earnings, payout ratio, guidance, news), and needs human analysts for exactly the events these
 baselines miss: 2020 cancellations, cuts, suspensions.
 
+## D-012 Short write transactions
+The pipeline steps run concurrently (ingest is network-bound, the LLM is CPU-bound, the API reads
+throughout). Two early runs died with "database is locked": a reparse held one transaction for
+minutes, and ingest ran the extractor on large annual reports inside its transaction. The rule now:
+do the slow work (fetch, extract, model call) first, then open a write, commit per filing.
+
 ## D-011 Pinned dependency versions
 The development machine's application-control policy only allows certain compiled wheels
 (pydantic-core in particular) to load. Versions are pinned to ones known to work.

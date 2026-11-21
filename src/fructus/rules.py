@@ -70,6 +70,8 @@ NOISE = re.compile(r"prefer(?:ence|red)\s+(?:share|stock)|depositary\s+(?:share|
                    r"\bfee\b|dividend equivalent|dividend reinvestment plan|stock dividend|dividend of .{0,30}shares of|"
                    r"tax credit|withholding|non-cumulative|\bnotes?\b due|coupon", re.I)
 
+SHARE_CANCEL = re.compile(r"cancel\w*\s+(?:of\s+)?(?:\w+\s+){0,3}(?:shares|stock)\b|(?:shares|stock)\s+(?:\w+\s+){0,3}cancel\w*|"
+                          r"acquisition and/or cancellation|buy-?backs? and cancel", re.I)
 SCRIP_PROGRAMME = re.compile(r"scrip dividend (?:programme|program|scheme|alternative)|scrip programme", re.I)
 
 ROLE_RULES = [
@@ -255,8 +257,9 @@ def extract(text: str, market: str = "US") -> list[Statement]:
             continue
         amounts = [a for a in find_amounts(s) if a[3] == "per_share"]  # per-ADS amounts restate the same dividend
         status = classify(STATUS_RULES, s, "mention")
-        if status == "cancelled" and SCRIP_PROGRAMME.search(s):
-            status = "mention"  # ending a scrip (shares-instead-of-cash) programme is not cancelling a dividend
+        if status == "cancelled" and (SCRIP_PROGRAMME.search(s) or SHARE_CANCEL.search(s)):
+            # ending a scrip programme, or cancelling bought-back shares, is not cancelling a dividend
+            status = "mention"
         if status == "mention" and i > 0 and classify(STATUS_RULES[:2], sents[i - 1], "") and amounts:
             # "The Board has cancelled the fourth interim dividend." / "That dividend of $0.21 ... was scheduled ..."
             status = classify(STATUS_RULES[:2], sents[i - 1], "mention")
