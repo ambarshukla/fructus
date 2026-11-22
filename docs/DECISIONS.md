@@ -90,6 +90,28 @@ is acceptable for lineage.
 Known gap: event IDs are rebuilt on every resolve, so "event #N" is not a stable identifier. A
 stable natural key (company + kind + pay/record date) is the next lineage step.
 
+## D-016 Predictions: explainable projections, a fixed choice rule, honest point-in-time scoring
+- **What is projected:** the next 4 regular dividends per company: date (pay, or record where no
+  pay date is published) with a window, and amount with a range. Specials are not projected.
+- **Models side by side:** no change, same slot last cycle (grown at the recent yoy rate), annual
+  raise, payout ratio x trailing EPS (US, issuer XBRL), and the company's own proposal/forecast when
+  one is public. A **fixed rule** picks one per company (guidance > variable → no change > US
+  quarterly → annual raise > same slot). The scoreboard measures that policy, not hindsight. It shows
+  when another model would have done better, as a candidate change.
+- **Point-in-time everywhere:** a forecast made at T sees only versions, XBRL facts (by filed date) and
+  text public at T. Amount ranges come from the 80th-percentile error of forecasts already resolved
+  at T (default 10% with fewer than 5). Date windows come from how far same-slot dates have moved
+  year to year.
+- **Coverage rule:** no projection unless the dividend one year before the latest known one is in the
+  history. Without a full recent cycle the cadence can't be read from the data, so it's skipped
+  rather than guessed. This trades coverage for honesty.
+- **Ledger:** live projections are stored with their date and code version, and are never deleted.
+  Each `pipeline predict` run scores any whose dividend has since become public, and logs a summary
+  row (`eval_runs`), so the effect of code changes is visible over time.
+- **Risk:** a points scorecard (payout > 100%, negative or falling EPS, recent cut, dividend wording in
+  filings: suspend / cancel / reduce / review / preserve capital / regulator; "raise" scores -1). Not a
+  classifier: about 30 adverse events across 27 companies is far too few to train or validate one.
+
 ## D-011 Pinned dependency versions
 The development machine's application-control policy only allows certain compiled wheels
 (pydantic-core in particular) to load. Versions are pinned to ones known to work.

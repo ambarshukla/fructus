@@ -191,7 +191,11 @@ def find_amounts(s: str) -> list[tuple[int, float, str, str]]:
             ps = _PER_SHARE.search(after)
             if not ps or ps.start() > 45:
                 continue
-            tail = after[ps.end(): ps.end() + 30]
+            if re.match(r"\s*to\s+(?:US\s?)?[\$£€¥₩]?\s?\d", after):
+                continue  # "from $1.16 to $1.30 per share": the first figure is the old dividend
+            # "$1.30 per share, $5.20 on an annualized basis": the phrase belongs to the NEXT amount, so only
+            # look at the text up to where another amount starts (regression found by the forecast backtest)
+            tail = re.split(r"[\$£€¥₩]|\b\d+(?:\.\d+)?\s?(?:cents|pence|p)\b", after[ps.end(): ps.end() + 40])[0]
             if re.search(r"annuali[sz]ed|annual (?:rate|basis)|per (?:year|annum)|full[- ]year total", tail, re.I):
                 continue  # "$2.60 per share on an annualized basis" restates the quarterly amount
             whole, frac = m.group(1), m.group(2)

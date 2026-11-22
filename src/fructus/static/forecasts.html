@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fructus · forecast scoreboard</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/common.js"></script>
+<style>
+  .grade { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 9px; border: 1px solid; }
+  .g-good { color: var(--good); } .g-warn { color: var(--warning); } .g-bad { color: var(--critical); }
+  .assess li { margin: 4px 0; }
+  .filters select { font: inherit; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
+  td.why { font-size: 12px; color: var(--text-secondary); max-width: 420px; }
+  .confusion td, .confusion th { text-align: center; }
+</style>
+</head>
+<body>
+<div id="nav"></div>
+<main>
+  <h1>Forecast scoreboard</h1>
+  <p class="sub">Every number here is from a <b>point-in-time walk-forward backtest</b>. At each moment a dividend became public,
+    the next four were projected using only what was public then (events, amounts, issuers' earnings, company proposals),
+    then scored against what actually happened. Amount ranges are point-in-time too: built only from errors of forecasts already resolved.
+    The "chosen" model follows a fixed rule per company, so this measures a policy, not hindsight.</p>
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Self-assessment</h2>
+  <div class="card"><ul class="assess" id="assess" style="margin:0;padding-left:18px"></ul></div>
+
+  <h2>By market (chosen model)</h2>
+  <div class="card" style="overflow-x:auto"><table id="bymarket"></table></div>
+
+  <h2>All models, by horizon</h2>
+  <p class="muted" style="font-size:12.5px;margin:0 0 6px">How each model would have done if it had always been used. Lower error is better; range coverage should be near 80%.</p>
+  <div class="card" style="overflow-x:auto"><table id="models"></table></div>
+
+  <h2>Cut / suspension risk scorecard: backtest</h2>
+  <p class="muted" style="font-size:12.5px;margin:0 0 6px">Scored quarterly inside each company's scanned windows; "adverse" = a cut, cancellation or suspension
+    made public within the next 12 months. A transparent points scorecard, not a trained classifier: there are too few adverse events here to train one.</p>
+  <div class="two">
+    <div class="card"><table class="confusion" id="confusion"></table><div id="riskstats" class="muted" style="font-size:12.5px;margin-top:8px"></div></div>
+    <div class="card" style="overflow-x:auto"><b>Each adverse event, and what the scorecard said the quarter before</b><table id="adverse" style="margin-top:6px"></table></div>
+  </div>
+  <h3>Risk today</h3>
+  <div class="card" style="overflow-x:auto"><table id="risklive"></table></div>
+
+  <h2>Run history</h2>
+  <p class="muted" style="font-size:12.5px;margin:0 0 6px">One row per evaluation run, stamped with the code version, so improvements (or regressions) show up here.</p>
+  <div class="card" style="overflow-x:auto"><table id="history"></table></div>
+
+  <h2>Individual backtest forecasts</h2>
+  <div class="controls filters">
+    <select id="fmarket"><option value="">All markets</option></select>
+    <select id="fticker"><option value="">All companies</option></select>
+    <span class="muted" id="fcount"></span>
+  </div>
+  <div class="scroll"><table id="bt"></table></div>
+  <div id="foot"></div>
+</main>
+<script>
+$("#nav").innerHTML = nav("/forecasts");
+$("#foot").innerHTML = FOOTER;
+const P = (x, dp = 1) => x == null ? "—" : (x * 100).toFixed(dp) + "%";
+const MODEL = { no_change: "no change", seasonal_slot: "same slot last cycle", annual_raise: "annual raise", payout_ratio: "payout ratio x EPS", guidance: "company proposal" };
+const grade = (v, good, warn, lowerBetter = true) => {
+  if (v == null) return "";
+  const ok = lowerBetter ? v <= good : v >= good, mid = lowerBetter ? v <= warn : v >= warn;
+  return ok ? "g-good" : mid ? "g-warn" : "g-bad";
+};
+
+Promise.all([api("/api/forecasts"), api("/api/companies")]).then(([f, cos]) => {
+  const s = f.latest?.summary;
+  if (!s) { $("#tiles").innerHTML = `<div class="card muted">No evaluation run yet: run <span class="mono">pipeline predict</span>.</div>`; return; }
+  const h = s.headline;
+  $("#tiles").innerHTML = [
+    [h.n, "forecasts scored (chosen model)"], [P(h.median_ape, 2), "median amount error"], [P(h.within_1pct, 0), "within 1% of actual"],
+    [P(h.range_coverage, 0), "inside amount range (target 80%)"], [`${h.median_abs_days} d`, "median timing error"],
+    [P(h.timing_coverage, 0), "inside date window"], [(s.outcomes.cancelled || 0) + (s.outcomes.suspended || 0), "missed: cancelled / suspended"],
+  ].map(([v, k]) => `<div class="tile"><div class="v">${v}</div><div class="k">${k}</div></div>`).join("")
+    + `<div class="tile"><div class="v mono" style="font-size:15px">${esc(f.latest.code_version)}</div><div class="k">code version · ${f.latest.run_at.slice(0, 16).replace("T", " ")}</div></div>`;
+
+  // self-assessment, generated from the numbers so it can't flatter itself
+  const A = [];
+  const tm = Object.fromEntries(s.timing.map((x) => [x.market, x]));
+  for (const m of s.chosen_by_market) {
+    const t = tm[m.market];
+    const verdict = m.median_ape <= 0.01 ? "good" : m.median_ape <= 0.05 ? "mixed" : "poor";
+    let line = `<b>${MARKET_NAME[m.market]}</b> (${m.n} forecasts): amounts <span class="grade ${grade(m.median_ape, 0.01, 0.05)}">${verdict}</span>, median error ${P(m.median_ape, 2)}, ${P(m.within_1pct, 0)} within 1%`;
+    if (t) line += `; timing median ${t.median_abs_days} days off, ${P(t.within_window, 0)} inside the window`;
+    if (m.range_coverage != null) line += `; ranges cover ${P(m.range_coverage, 0)} (${m.range_coverage < 0.7 ? "too narrow" : m.range_coverage > 0.9 ? "too wide" : "about right"})`;
+    if (m.best_model && m.best_median_ape != null && m.best_median_ape < m.median_ape * 0.8)
+      line += `. <span style="color:var(--warning)">The rule's pick is beaten by "${MODEL[m.best_model]}" (${P(m.best_median_ape, 2)}): a candidate change.</span>`;
+    A.push(line + ".");
+  }
+  if (tm.KR && s.chosen_by_market.find((m) => m.market === "KR")?.median_ape > 0.1)
+    A.push(`Korea's large amount errors trace mainly to <b>extraction noise</b> (annual totals read as quarterly dividends), not the models: fix the data first.`);
+  if (tm.FR && tm.FR.median_abs_days > 30)
+    A.push(`France's timing errors come from <b>missing final dividends</b> in the extracted history (AGM-approved finals paid in summer), which shifts which quarter "next" refers to.`);
+  A.push(`Cancellations and suspensions are <b>not predicted at all</b> by these models (${(s.outcomes.cancelled || 0) + (s.outcomes.suspended || 0)} forecasts were overtaken by one): that is what the risk scorecard is for.`);
+  const r = s.risk, prec = r.tp / Math.max(1, r.tp + r.fp), rec = r.tp / Math.max(1, r.tp + r.fn);
+  A.push(`Risk scorecard: flagged quarters were followed by an adverse event ${P(prec, 0)} of the time (precision), and ${P(rec, 0)} of quarters before an adverse event were flagged (recall). Better than nothing, far from reliable.`);
+  $("#assess").innerHTML = A.map((x) => `<li>${x}</li>`).join("");
+
+  $("#bymarket").innerHTML = `<thead><tr><th>Market</th><th class="num">n</th><th class="num">Median error</th><th class="num">Within 1%</th><th class="num">Exact</th>
+    <th class="num">Range coverage</th><th class="num">Timing (median days)</th><th class="num">In window</th><th>Best model in backtest</th></tr></thead><tbody>` +
+    s.chosen_by_market.map((m) => `<tr><td>${MARKET_NAME[m.market]}</td><td class="num">${m.n}</td>
+      <td class="num ${grade(m.median_ape, 0.01, 0.05)}">${P(m.median_ape, 2)}</td><td class="num">${P(m.within_1pct, 0)}</td><td class="num">${P(m.exact, 0)}</td>
+      <td class="num">${P(m.range_coverage, 0)}</td><td class="num ${grade(tm[m.market]?.median_abs_days, 7, 30)}">${tm[m.market]?.median_abs_days ?? "—"}</td>
+      <td class="num">${P(tm[m.market]?.within_window, 0)}</td><td>${MODEL[m.best_model] || "—"} ${m.best_median_ape != null ? `<span class="muted">(${P(m.best_median_ape, 2)})</span>` : ""}</td></tr>`).join("") + `</tbody>`;
+
+  const models = [...new Set(s.models.map((x) => x.model))];
+  $("#models").innerHTML = `<thead><tr><th>Model</th>${[1, 2, 3, 4].map((h) => `<th class="num">${h} ahead</th>`).join("")}</tr></thead><tbody>` +
+    models.map((m) => `<tr><td>${MODEL[m] || m}</td>${[1, 2, 3, 4].map((hz) => {
+      const x = s.models.find((y) => y.model === m && y.horizon === hz);
+      return `<td class="num">${x ? `<span class="${grade(x.median_ape, 0.01, 0.05)}">${P(x.median_ape, 2)}</span> <span class="muted" style="font-size:11px">n=${x.n} · ${P(x.within_1pct, 0)}≤1%</span>` : "—"}</td>`;
+    }).join("")}</tr>`).join("") + `</tbody>`;
+
+  $("#confusion").innerHTML = `<tr><th></th><th>adverse in next 12m</th><th>no adverse</th></tr>
+    <tr><th>flagged (elevated/high)</th><td><b>${r.tp}</b><br><span class="muted">caught</span></td><td>${r.fp}<br><span class="muted">false alarm</span></td></tr>
+    <tr><th>not flagged (low)</th><td>${r.fn}<br><span class="muted">missed</span></td><td>${r.tn}<br><span class="muted">quiet, correctly</span></td></tr>`;
+  $("#riskstats").textContent = `Precision ${P(prec, 0)} · recall ${P(rec, 0)} · ${r.tp + r.fp + r.fn + r.tn} company-quarters. Note that one adverse event labels up to four quarters before it.`;
+  $("#adverse").innerHTML = `<tr><th>Company</th><th>Event</th><th>Scorecard the quarter before</th></tr>` + f.adverse.map((a) => `<tr><td><a href="/?c=${a.ticker}">${a.ticker}</a></td>
+    <td style="font-size:12.5px">${esc(a.event)}</td><td>${a.level_before ? `<span class="pill ${a.level_before === "low" ? "" : "cancelled"}">${a.level_before}</span> <span class="muted">score ${a.score_before} on ${a.as_of_before}</span>` : `<span class="muted">not scored (outside windows)</span>`}</td></tr>`).join("");
+  $("#risklive").innerHTML = `<tr><th>Company</th><th>Level</th><th class="num">Score</th><th>Signals</th></tr>` + f.risk_live.map((x) => `<tr><td><a href="/?c=${x.ticker}">${x.ticker}</a></td>
+    <td><span class="pill ${x.level === "low" ? "" : "cancelled"}">${x.level}</span></td><td class="num">${x.score}</td>
+    <td style="font-size:12px">${x.details.map((d) => `${esc(d.signal.replace(/_/g, " "))} (${d.weight > 0 ? "+" : ""}${d.weight})`).join(", ") || "<span class='muted'>none</span>"}</td></tr>`).join("");
+
+  $("#history").innerHTML = `<tr><th>Run</th><th>Code</th><th class="num">n</th><th class="num">Median error</th><th class="num">Within 1%</th><th class="num">Range cov.</th>
+    <th class="num">Timing days</th><th class="num">Window cov.</th><th>Risk (caught / false alarm / missed)</th></tr>` +
+    f.history.slice().reverse().map((x) => `<tr><td class="mono">${x.run_at.slice(0, 16).replace("T", " ")}</td><td class="mono">${esc(x.code_version)}</td>
+      <td class="num">${x.n ?? "—"}</td><td class="num">${P(x.median_ape, 2)}</td><td class="num">${P(x.within_1pct, 0)}</td><td class="num">${P(x.range_coverage, 0)}</td>
+      <td class="num">${x.median_abs_days ?? "—"}</td><td class="num">${P(x.timing_coverage, 0)}</td><td>${x.risk ? `${x.risk.tp} / ${x.risk.fp} / ${x.risk.fn}` : "—"}</td></tr>`).join("");
+
+  Object.entries(MARKET_NAME).forEach(([k, v]) => $("#fmarket").insertAdjacentHTML("beforeend", `<option value="${k}">${v}</option>`));
+  cos.forEach((c) => $("#fticker").insertAdjacentHTML("beforeend", `<option value="${c.ticker}">${c.ticker} · ${esc(c.name)}</option>`));
+  const q = new URLSearchParams(location.search);
+  if (q.get("ticker")) $("#fticker").value = q.get("ticker").toUpperCase();
+  $("#fmarket").onchange = $("#fticker").onchange = loadBt;
+  loadBt();
+  if (q.get("ticker")) setTimeout(() => $("#bt").scrollIntoView({ block: "start" }), 300);
+});
+
+function loadBt() {
+  const t = $("#fticker").value, m = $("#fmarket").value;
+  api(`/api/forecasts/backtest?limit=400${t ? "&ticker=" + t : ""}${m ? "&market=" + m : ""}`).then((rs) => {
+    $("#fcount").textContent = `${rs.length} forecast(s), newest first`;
+    $("#bt").innerHTML = `<thead><tr><th>Made</th><th>Co.</th><th class="num">Ahead</th><th>Model</th><th class="num">Projected</th><th class="num">Actual</th><th class="num">Error</th>
+      <th>Projected date</th><th>Actual date</th><th class="num">Days off</th><th>Why</th></tr></thead><tbody>` + rs.map((r) => {
+      const outcome = r.outcome === "scored" ? "" : `<span class="pill cancelled">${r.outcome}</span> `;
+      return `<tr><td class="mono">${r.made_at}</td><td><a href="/?c=${r.ticker}">${r.ticker}</a></td><td class="num">${r.horizon}</td><td style="font-size:12px">${MODEL[r.model] || r.model}</td>
+        <td class="num">${money(r.amount, r.currency)}<br><span class="muted" style="font-size:11px">${money(r.amount_lo, r.currency)}–${money(r.amount_hi, r.currency)}</span></td>
+        <td class="num">${outcome}${r.actual_amount != null ? money(r.actual_amount, r.currency) : ""}</td>
+        <td class="num ${grade(r.ape, 0.01, 0.05)}">${r.ape != null ? P(r.ape, 1) : "—"}${r.amount_in_range === 0 ? " <span title='outside the stated range'>⚠</span>" : ""}</td>
+        <td class="mono" style="font-size:12px">${r.anchor_type} ${r.anchor_date}<br><span class="muted">${r.anchor_lo}..${r.anchor_hi}</span></td>
+        <td class="mono" style="font-size:12px">${r.actual_anchor ?? ""}</td>
+        <td class="num ${grade(r.days_err == null ? null : Math.abs(r.days_err), 7, 30)}">${r.days_err ?? "—"}${r.date_in_range === 0 ? " ⚠" : ""}</td>
+        <td class="why"><details><summary>${esc((r.why[1] || "").slice(0, 70))}…</summary><ul style="padding-left:16px;margin:4px 0">${r.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
+          ${r.sources.filter((s) => s.accession).map((s) => `<a href="/filing/${s.accession}${s.statement_id ? "#s" + s.statement_id : ""}">${esc(s.label)} ↗</a>`).join(" · ")}</details></td></tr>`;
+    }).join("") + `</tbody>`;
+  });
+}
+</script>
+</body>
+</html>

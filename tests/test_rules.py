@@ -55,6 +55,11 @@ def test_annualised_amount_is_not_a_dividend():
     out = extract("The Board also declared a quarterly cash dividend, including a quarterly increase from 57 to 65 cents "
                   "per share, or $2.60 per share on an annualized basis.")
     assert [s.amount for s in out] == [0.65]
+    # ...but the annualised figure that FOLLOWS a real amount must not knock that amount out
+    # (regression: Costco's 2025 raise "$1.16 to $1.30 per share, $5.20 on an annualized basis" was lost)
+    out = extract("The Board declared a quarterly cash dividend and approved a quarterly increase from $1.16 to $1.30 per share, "
+                  "$5.20 on an annualized basis. The dividend is payable May 16, 2025, to shareholders of record on May 2, 2025.")
+    assert [(s.amount, s.pay_date) for s in out if s.status != "mention"] == [(1.30, "2025-05-16")]
 
 
 def test_totals_are_not_per_share():

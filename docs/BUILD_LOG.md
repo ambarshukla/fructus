@@ -46,3 +46,17 @@
   would claim the dividend was unchanged.
 - Resolver: a dated statement older than 120 days at filing can now confirm an existing event (not
   create one). Toyota's FY2025 ¥50 was stuck at "proposed" because its confirmation came a year later.
+- Raw archive backfill: 2,643 filings verified against their first-read SHA-256, 0 mismatched; 7.2 GB
+  raw stored as 1.9 GB gzipped.
+- Predictions (D-016). The first backtest said timing was 55 days off (median). Debugging found:
+  1. **An extraction regression of mine:** the "skip annualised amounts" rule also dropped the real
+     dividend in "from $1.16 to $1.30 per share, $5.20 on an annualized basis", so Costco lost every
+     raise announcement worded that way. Fixed with tests, plus "from X to Y" no longer extracts X.
+  2. Positional "same slot last year" broke on any missing event: now matched by date.
+  3. Near-duplicate events made HSBC look monthly: merged within 20 days.
+  4. Projector and scorer counted "k ahead" from different starting points (cancelled dividends).
+  5. Cadence guessed from gappy history: coverage rule added.
+  Result: US timing 3 days median error, 78% inside the window; US amounts 0.19% median error.
+  Non-US is honestly worse: Korea (annual totals read as quarterly), France (AGM finals missing
+  from the extracted history), UK (6 forecasts only). The payout-ratio model is poor everywhere
+  (12-16%) and is never chosen.

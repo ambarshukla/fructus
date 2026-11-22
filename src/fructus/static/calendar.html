@@ -19,6 +19,7 @@
   .it:hover { text-decoration: none; outline: 1px solid var(--accent); }
   .it .w { display: inline-block; min-width: 30px; color: var(--text-muted); font-size: 10.5px; text-transform: uppercase; }
   .it.announced { background: transparent; border-left-style: dotted; }
+  .it.projected { background: transparent; border: 1px dashed var(--border); border-left: 3px dashed var(--series-1); color: var(--text-secondary); }
   .it.cancelled .a { text-decoration: line-through; color: var(--critical); }
   .it.derived .w { font-style: italic; }
   .filters select, .filters input { font: inherit; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); }
@@ -41,6 +42,7 @@
     <span><span class="dot" style="background:var(--series-2)"></span>special</span>
     <span><span class="dot" style="background:var(--series-3)"></span>variable</span>
     <span style="color:var(--critical)">struck through = cancelled</span>
+    <span>dashed <b>proj</b> = projected (see <a href="/forecasts">scoreboard</a>)</span>
   </div>
   <div style="overflow-x:auto"><div class="month" id="grid"></div></div>
   <div id="foot"></div>
@@ -85,8 +87,8 @@ function load() {
       const iso = `${month}-${pad(d)}`, dow = (startDow + d - 1) % 7;
       h += `<div class="day ${dow >= 5 ? "wknd" : ""} ${iso === todayIso ? "today" : ""}"><div class="n">${d}</div>` +
         (byDay[iso] || []).map((i) => `<a class="it ${i.what} ${i.status} ${i.derived ? "derived" : ""}" href="/company/${i.ticker}"
-            style="border-left-color:${kindColor(i.kind)}" title="${esc(i.name)} · ${i.kind} ${money(i.amount, i.currency)} · ${i.status} · ${i.what}${i.derived ? " (derived)" : ""}">
-            <span class="w">${i.what === "announced" ? "ann" : i.what}</span> <b>${i.ticker}</b> <span class="a">${money(i.amount, i.currency)}</span></a>`).join("") + `</div>`;
+            style="border-left-color:${kindColor(i.kind)}" title="${esc(i.name)} · ${i.kind} ${money(i.amount, i.currency)} · ${i.status} · ${i.what}${i.derived ? " (derived)" : ""}${i.window ? " · window " + i.window : ""}">
+            <span class="w">${i.what === "announced" ? "ann" : i.what === "projected" ? "proj" : i.what}</span> <b>${i.ticker}</b> <span class="a">${money(i.amount, i.currency)}</span></a>`).join("") + `</div>`;
     }
     const tail = (7 - ((startDow + days) % 7)) % 7;
     for (let i = 0; i < tail; i++) h += `<div class="day out"></div>`;

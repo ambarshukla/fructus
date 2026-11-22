@@ -227,7 +227,9 @@ def locate(text: str, quote: str) -> int:
 
 # ---------------------------------------------------------------- XBRL facts
 
-DIVIDEND_CONCEPTS = ("CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid")
+DIVIDEND_CONCEPTS = ("CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid",
+                     # earnings per share, for the payout-ratio model and the risk scorecard
+                     "EarningsPerShareDiluted", "EarningsPerShareBasic")
 
 
 def company_facts(cik: int) -> dict:

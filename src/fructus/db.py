@@ -125,6 +125,60 @@ CREATE TABLE IF NOT EXISTS xbrl (
     accession     TEXT
 );
 
+-- predictions: live projections (a ledger that is never deleted) and walk-forward backtest rows
+CREATE TABLE IF NOT EXISTS projections (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id        INTEGER NOT NULL,
+    mode          TEXT NOT NULL,          -- live | backtest
+    code_version  TEXT,
+    ticker        TEXT NOT NULL,
+    market        TEXT NOT NULL,
+    cls           TEXT NOT NULL,          -- regular | variable
+    made_at       TEXT NOT NULL,          -- knowledge time: only data public on this date was used
+    base_anchor   TEXT NOT NULL,          -- latest known dividend date at made_at; horizon k = k-th dividend after it
+    horizon       INTEGER NOT NULL,
+    model         TEXT NOT NULL,
+    chosen        INTEGER NOT NULL,       -- 1 = the model fructus picks for this company and horizon
+    amount        REAL, amount_lo REAL, amount_hi REAL, currency TEXT,
+    anchor_type   TEXT,                   -- pay | record
+    anchor_date   TEXT, anchor_lo TEXT, anchor_hi TEXT,
+    record_date   TEXT, ex_date TEXT, announce_date TEXT,
+    why           TEXT,                   -- JSON list of plain-English reasons
+    sources       TEXT,                   -- JSON list of {label, accession, statement_id, url}
+    actual_amount REAL, actual_anchor TEXT, actual_status TEXT, actual_ref TEXT,
+    ape           REAL, days_err INTEGER, amount_in_range INTEGER, date_in_range INTEGER,
+    outcome       TEXT                    -- open | scored | cancelled | suspended
+);
+CREATE INDEX IF NOT EXISTS ix_proj ON projections(mode, ticker, made_at);
+
+CREATE TABLE IF NOT EXISTS risk_signals (
+    accession     TEXT NOT NULL,
+    ticker        TEXT NOT NULL,
+    filing_date   TEXT NOT NULL,
+    signal        TEXT NOT NULL,
+    weight        INTEGER NOT NULL,
+    quote         TEXT
+);
+
+CREATE TABLE IF NOT EXISTS risk_scores (
+    run_id        INTEGER NOT NULL,
+    mode          TEXT NOT NULL,          -- live | backtest
+    ticker        TEXT NOT NULL,
+    as_of         TEXT NOT NULL,
+    score         INTEGER NOT NULL,
+    level         TEXT NOT NULL,          -- low | elevated | high
+    details       TEXT,                   -- JSON list of {signal, weight, why, source}
+    adverse_12m   INTEGER,                -- backtest label: a cut / cancellation / suspension within 365 days
+    adverse_detail TEXT
+);
+
+CREATE TABLE IF NOT EXISTS eval_runs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_at        TEXT NOT NULL,
+    code_version  TEXT,
+    summary       TEXT                    -- JSON: headline backtest metrics, kept so improvements are visible over time
+);
+
 CREATE TABLE IF NOT EXISTS runs (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     step          TEXT NOT NULL,

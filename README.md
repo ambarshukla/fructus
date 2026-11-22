@@ -38,8 +38,16 @@ as well as "what was paid?".
   several amounts in one sentence. The LLM must quote its source sentence, which is checked against
   the filing. Disagreements go to a **human review queue**, and nothing the LLM says reaches an event
   unless a reviewer accepts it.
-- **Point-in-time forecast backtest.** Two naive baselines (no change; annual raise), scored only
-  on information public when each forecast was made.
+- **Projected dividends, with reasons.** The next four dividends per company: date window and amount
+  range, from several models (no change, same slot last cycle, annual raise, payout ratio x EPS, the
+  company's own proposal). Each projection lists why, with links to the filings it rests on.
+- **A forecast ledger that scores itself.** A point-in-time walk-forward backtest, plus live
+  projections stored and scored when the real declaration arrives. A scoreboard shows accuracy by
+  market, model and horizon, range calibration, an auto-generated self-assessment, and a run history
+  stamped with the code version.
+- **Cut / suspension risk scorecard.** Transparent points (payout ratio, EPS trend, dividend wording
+  in filings) with quotes, backtested against real cuts, cancellations and suspensions. Not a trained
+  classifier: there are too few such events here.
 
 ## Companies
 

@@ -119,7 +119,8 @@ function select(ticker, push = true) {
   document.querySelectorAll(".co-row").forEach((a) => a.classList.toggle("on", a.dataset.t === ticker));
   if (push) history.pushState(null, "", `/?c=${ticker}`);
   $("#detail").innerHTML = `<div class="empty">Loading ${ticker}…</div>`;
-  api(`/api/companies/${ticker}`).then((d) => { if (current === ticker) renderDetail(d); });
+  Promise.all([api(`/api/companies/${ticker}`), api(`/api/projections/${ticker}`).catch(() => null)])
+    .then(([d, p]) => { if (current === ticker) { renderDetail(d); renderProjections(p, d); } });
 }
 
 const fmtD = (s) => s ? new Date(s + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null;
@@ -130,7 +131,7 @@ function renderDetail(d) {
   $("#pane").scrollTop = 0;
   const evs = [...d.events].sort((a, b) => (b.pay_date || b.record_date || b.ex_date || b.first_seen).localeCompare(a.pay_date || a.record_date || a.ex_date || a.first_seen));
   const firm = evs.filter((e) => ["paid", "declared"].includes(e.status) && e.amount != null && e.kind !== "policy");
-  const latest = firm[0];
+  const latest = firm.find((e) => e.kind !== "special") || firm[0];
   const issues = d.events.flatMap((e) => e.checks).concat(d.company_checks).filter((k) => k.result === "warn" || k.result === "fail").length;
 
   let h = `<div class="hdr"><div>
@@ -145,6 +146,7 @@ function renderDetail(d) {
       <div class="tile"><div class="v">${d.events.filter((e) => e.status === "cancelled").length}</div><div class="k">cancelled</div></div>
       <div class="tile"><div class="v">${issues}</div><div class="k">checks to look at</div></div>
     </div>
+    <div id="proj"></div>
     <div class="mini" id="mini"><div class="tip" id="tip"></div></div>
     <div class="legend" style="margin-top:6px"><span><span class="dot" style="background:var(--series-1)"></span>regular / interim / final</span>
       <span><span class="dot" style="background:var(--series-2)"></span>special</span><span><span class="dot" style="background:var(--series-3)"></span>variable</span>
@@ -175,6 +177,59 @@ function renderDetail(d) {
   h += FOOTER;
   $("#detail").innerHTML = h;
   drawMini(d.events);
+}
+
+const MODEL_NAME = { no_change: "no change", seasonal_slot: "same slot last cycle", annual_raise: "annual raise", payout_ratio: "payout ratio x EPS", guidance: "company's own proposal" };
+const pctf = (x, dp = 1) => x == null ? "—" : (x * 100).toFixed(dp) + "%";
+
+function srcLinks(srcs) {
+  return (srcs || []).filter((s) => s.accession).map((s) =>
+    `<a href="/filing/${s.accession}${s.statement_id ? "#s" + s.statement_id : ""}">${esc(s.label)} ↗</a>`).join(" · ");
+}
+
+function renderProjections(p, d) {
+  if (!p) { $("#proj").innerHTML = ""; return; }
+  const c = d.company;
+  let h = `<h2 style="margin-top:22px">Next dividends <span class="muted" style="font-weight:400;font-size:13px">· projected ${p.made_at ?? ""}</span></h2>`;
+  const rows_ = p.projections.filter((x) => x.chosen);
+  if (!rows_.length) {
+    h += `<div class="card muted">No projection: the extracted history doesn't include a full recent year of dividends, so the cadence can't be read from the data. (Counted as reduced coverage on the <a href="/forecasts">scoreboard</a>.)</div>`;
+  } else {
+    const tr = p.track_record;
+    h += `<div class="muted" style="font-size:12.5px;margin-bottom:6px">Track record of the chosen model for ${c.ticker} in the point-in-time backtest:
+      ${tr.n ? `${tr.n} forecasts, median amount error <b>${pctf(tr.median_ape, 2)}</b>, median timing error <b>${tr.median_abs_days} days</b>,
+      ${pctf(tr.amount_coverage, 0)} inside the amount range, ${pctf(tr.date_coverage, 0)} inside the date window${tr.missed ? `, <span style="color:var(--critical)">${tr.missed} missed by a cancellation or suspension</span>` : ""}.`
+      : "no scored forecasts yet."} <a href="/forecasts?ticker=${c.ticker}">details →</a></div>`;
+    for (const x of rows_) {
+      const alts = p.projections.filter((a) => a.cls === x.cls && a.horizon === x.horizon && !a.chosen);
+      h += `<div class="ev" style="background:var(--surface-1);border:1px dashed var(--border);margin-bottom:6px">
+        <span class="mk" style="background:transparent;border:2px solid ${x.cls === "variable" ? "var(--series-3)" : "var(--series-1)"}"></span>
+        <span><span class="amt">${money(x.amount, x.currency)}</span><br><span class="muted" style="font-size:11.5px">${money(x.amount_lo, x.currency)} – ${money(x.amount_hi, x.currency)}</span></span>
+        <span class="path"><span class="pill forecast">${x.horizon} ahead</span>
+          ${x.announce_date ? `<span>announce ~<b>${fmtD(x.announce_date)}</b></span><span class="arr">→</span>` : ""}
+          ${x.ex_date ? `<span>ex ~<b>${fmtD(x.ex_date)}</b></span><span class="arr">→</span>` : ""}
+          <span>${x.anchor_type === "pay" ? "paid" : "record"} ~<b>${fmtD(x.anchor_date)}</b> <span class="muted">(${fmtD(x.anchor_lo)} – ${fmtD(x.anchor_hi)})</span></span>
+          <br><span class="muted" style="font-size:12px">model: ${MODEL_NAME[x.model] || x.model}${x.cls === "variable" ? " · variable dividend" : ""}</span></span>
+        <span class="src">${srcLinks(x.sources)}</span>
+        <details><summary>why this projection${alts.length ? ` · ${alts.length} other model(s)` : ""}</summary>
+          <ul style="margin:6px 0;padding-left:18px">${x.why.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>
+          ${alts.length ? `<table style="max-width:560px;margin-top:4px"><tr><th>Other model</th><th class="num">Amount</th><th>Basis</th></tr>${alts.map((a) =>
+            `<tr><td>${MODEL_NAME[a.model] || a.model}</td><td class="num">${money(a.amount, a.currency)}</td><td class="muted" style="font-size:12px">${esc(a.why[1] || "")}</td></tr>`).join("")}</table>` : ""}
+        </details></div>`;
+    }
+  }
+  const r = p.risk;
+  if (r) {
+    const col = r.level === "high" ? "var(--critical)" : r.level === "elevated" ? "var(--warning)" : "var(--good)";
+    h += `<div class="card" style="margin-top:10px;border-left:4px solid ${col}">
+      <b>Cut / suspension risk: <span style="color:${col}">${r.level}</span></b> <span class="muted">(score ${r.score}; ≥3 elevated, ≥5 high)</span>
+      <span class="muted" style="font-size:12px"> · a transparent scorecard, not a trained model (too few cuts to train on)</span>
+      ${r.details.length ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px">${r.details.map((s) =>
+        `<li><b>${esc(s.signal.replace(/_/g, " "))}</b> (${s.weight > 0 ? "+" : ""}${s.weight}): ${esc(s.why)} ${s.source?.accession ? `<a href="/filing/${s.source.accession}">source ↗</a>` : ""}</li>`).join("")}</ul>`
+        : `<div class="muted" style="font-size:12.5px;margin-top:4px">No warning signals in the last 12 months of filings${c.market === "US" ? " or in the XBRL earnings data" : ""}.</div>`}
+    </div>`;
+  }
+  $("#proj").innerHTML = h;
 }
 
 function eventRow(e) {

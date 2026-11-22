@@ -54,6 +54,11 @@ def calendar_page():
     return FileResponse(STATIC / "calendar.html")
 
 
+@app.get("/forecasts", include_in_schema=False)
+def forecasts_page():
+    return FileResponse(STATIC / "forecasts.html")
+
+
 @app.get("/filing/{accession}", include_in_schema=False)
 def filing_page(accession: str):
     return FileResponse(STATIC / "filing.html")
@@ -199,6 +204,91 @@ def filing_original(accession: str):
     return HTMLResponse(body, headers={"Content-Security-Policy": csp, "X-Content-Type-Options": "nosniff"})
 
 
+# ---------------------------------------------------------------- predictions
+
+def _proj_row(r: dict) -> dict:
+    import json as _json
+    r = dict(r)
+    r["why"] = _json.loads(r["why"] or "[]")
+    r["sources"] = _json.loads(r["sources"] or "[]")
+    return r
+
+
+@app.get("/api/projections/{ticker}")
+def projections(ticker: str) -> dict:
+    """Latest live projections for a company (chosen model plus the alternatives), its risk scorecard,
+    and how the chosen model has scored for this company in the backtest."""
+    import json as _json
+    import statistics
+    t = ticker.upper()
+    con = connect()
+    last = con.execute("SELECT MAX(made_at) FROM projections WHERE mode='live' AND ticker=?", (t,)).fetchone()[0]
+    ps = [_proj_row(r) for r in rows(con, "SELECT * FROM projections WHERE mode='live' AND ticker=? AND made_at=? ORDER BY cls, horizon, chosen DESC, model", (t, last))] if last else []
+    risk = rows(con, "SELECT * FROM risk_scores WHERE mode='live' AND ticker=? ORDER BY as_of DESC LIMIT 1", (t,))
+    for r in risk:
+        r["details"] = _json.loads(r["details"] or "[]")
+    bt = rows(con, "SELECT ape, days_err, amount_in_range, date_in_range, outcome FROM projections WHERE mode='backtest' AND chosen=1 AND ticker=?", (t,))
+    sc = [r for r in bt if r["outcome"] == "scored" and r["ape"] is not None]
+    track = {"n": len(sc), "median_ape": statistics.median([r["ape"] for r in sc]) if sc else None,
+             "median_abs_days": statistics.median([abs(r["days_err"]) for r in sc]) if sc else None,
+             "amount_coverage": sum(r["amount_in_range"] or 0 for r in sc) / len(sc) if sc else None,
+             "date_coverage": sum(r["date_in_range"] or 0 for r in sc) / len(sc) if sc else None,
+             "missed": sum(1 for r in bt if r["outcome"] in ("cancelled", "suspended"))}
+    ledger = rows(con, """SELECT made_at, horizon, amount, currency, anchor_date, outcome, actual_amount, actual_anchor, ape, days_err
+                          FROM projections WHERE mode='live' AND chosen=1 AND ticker=? AND made_at<? ORDER BY made_at DESC, horizon LIMIT 40""", (t, last or "9999"))
+    return {"made_at": last, "projections": ps, "risk": risk[0] if risk else None, "track_record": track, "ledger": ledger}
+
+
+@app.get("/api/forecasts")
+def forecasts_summary() -> dict:
+    """The scoreboard: latest backtest summary, the history of runs (to see code changes help or hurt),
+    the risk backtest, and the live ledger."""
+    import json as _json
+    con = connect()
+    runs_ = rows(con, "SELECT id, run_at, code_version, summary FROM eval_runs WHERE summary != '{}' ORDER BY id")
+    for r in runs_:
+        r["summary"] = _json.loads(r["summary"])
+    latest = runs_[-1] if runs_ else None
+    history = [{"id": r["id"], "run_at": r["run_at"], "code_version": r["code_version"], **(r["summary"].get("headline") or {}),
+                "risk": r["summary"].get("risk")} for r in runs_]
+    risk_bt = rows(con, "SELECT ticker, as_of, score, level, adverse_12m, adverse_detail FROM risk_scores WHERE mode='backtest' ORDER BY ticker, as_of")
+    risk_live = rows(con, "SELECT ticker, score, level, details FROM risk_scores WHERE mode='live' ORDER BY score DESC")
+    for r in risk_live:
+        r["details"] = _json.loads(r["details"] or "[]")
+    by_ticker: dict[str, list] = {}
+    for r in risk_bt:
+        by_ticker.setdefault(r["ticker"], []).append(r)
+    adverse = []
+    for t_, rs in by_ticker.items():
+        seen = set()
+        for r in rs:
+            for part in (r["adverse_detail"] or "").split("; "):
+                if part and part not in seen:
+                    seen.add(part)
+                    when = part.split(":")[0]
+                    before = [x for x in rs if x["as_of"] < when]
+                    prior = before[-1] if before else None
+                    adverse.append({"ticker": t_, "event": part, "level_before": prior["level"] if prior else None,
+                                    "score_before": prior["score"] if prior else None, "as_of_before": prior["as_of"] if prior else None})
+    ledger = rows(con, """SELECT outcome, COUNT(*) n FROM projections WHERE mode='live' AND chosen=1 GROUP BY outcome""")
+    return {"latest": latest, "history": history, "risk_live": risk_live, "adverse": sorted(adverse, key=lambda a: a["event"]),
+            "ledger": ledger}
+
+
+@app.get("/api/forecasts/backtest")
+def backtest_rows(ticker: str | None = None, market: str | None = None, chosen_only: bool = True, limit: int = 300) -> list[dict]:
+    """Individual backtest forecasts with their outcome and reasons, newest first."""
+    q, args = "SELECT * FROM projections WHERE mode='backtest'", []
+    if chosen_only:
+        q += " AND chosen=1"
+    if ticker:
+        q, args = q + " AND ticker=?", args + [ticker.upper()]
+    if market:
+        q, args = q + " AND market=?", args + [market]
+    q += " AND outcome != 'open' ORDER BY made_at DESC, ticker, horizon LIMIT ?"
+    return [_proj_row(r) for r in rows(connect(), q, tuple(args + [min(limit, 2000)]))]
+
+
 # ---------------------------------------------------------------- calendar
 
 @app.get("/api/calendar")
@@ -221,7 +311,17 @@ def calendar(month: str, market: str | None = None) -> list[dict]:
                 out.append({"date": d, "what": what, "derived": what == "ex" and bool(e["ex_date_derived"]),
                             "ticker": e["ticker"], "name": names.get(e["ticker"]), "market": e["market"], "event_id": e["id"],
                             "kind": e["kind"], "status": e["status"], "amount": e["amount"], "currency": e["currency"]})
-    return sorted(out, key=lambda x: (x["date"], x["ticker"], ["announced", "ex", "record", "pay"].index(x["what"])))
+    # projected dividends (latest live run, chosen model) on their projected pay / record date
+    last = con.execute("SELECT MAX(made_at) FROM projections WHERE mode='live'").fetchone()[0]
+    if last:
+        for p in rows(con, """SELECT * FROM projections WHERE mode='live' AND chosen=1 AND made_at=? AND substr(anchor_date,1,7)=?""", (last, month)):
+            if market and p["market"] != market:
+                continue
+            out.append({"date": p["anchor_date"], "what": "projected", "derived": False, "ticker": p["ticker"], "name": names.get(p["ticker"]),
+                        "market": p["market"], "event_id": None, "kind": "regular", "status": "projected", "amount": p["amount"],
+                        "currency": p["currency"], "window": f"{p['anchor_lo']}..{p['anchor_hi']}", "anchor_type": p["anchor_type"]})
+    order = ["announced", "ex", "record", "pay", "projected"]
+    return sorted(out, key=lambda x: (x["date"], x["ticker"], order.index(x["what"])))
 
 
 # ---------------------------------------------------------------- API
