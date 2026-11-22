@@ -57,7 +57,7 @@ def xbrl_statements(con, c: dict) -> int:
                          f"https://www.sec.gov/Archives/edgar/data/{c['cik']}/{acc.replace('-', '')}/{acc}-index.htm"))
         con.execute(
             "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,quote,grounded,confidence,"
-            "period_start,period_end) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "period_start,period_end,extractor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'xbrl@companyfacts')",
             (acc, ticker, "xbrl", "regular", "declared", f["value"], "USD", "per_share",
              f"XBRL us-gaap:CommonStockDividendsPerShareDeclared = {f['value']} for {start}..{end} (first filed {f['filed']}, {f['form']})",
              1, 0.9, start, end))

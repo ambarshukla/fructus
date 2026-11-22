@@ -76,6 +76,20 @@ New cancellations attach only to events whose pay date is on or after the filing
 grace). Found when Hang Seng Bank's privatisation ("Scheme Shares ... will be cancelled") cancelled an
 HSBC dividend paid two weeks earlier. Later repeats of a real cancellation still merge (D-007).
 
+## D-015 Full raw archive, verified
+Earlier versions kept only the extracted text and the SHA-256 of the raw submission, so the hash
+proved what was read but couldn't be re-checked. Now the complete submission (every document,
+images uuencoded inside it) is stored gzipped, byte for byte, as `<accession>.submission.txt.gz`.
+`pipeline archive` backfills older filings by re-downloading and comparing hashes: `raw_verified = 1`
+only when the bytes equal what the extractors originally read, and a mismatch is flagged, never replaced.
+Every document and image is served from the archive, so the "as filed" view works offline. Each
+statement records the code that produced it (`rules@<git commit>`, `-dirty` if uncommitted changes
+were present; `llm@<model>`; `xbrl@companyfacts`). Cost: a few GB of disk for ~2,600 filings, which
+is acceptable for lineage.
+
+Known gap: event IDs are rebuilt on every resolve, so "event #N" is not a stable identifier. A
+stable natural key (company + kind + pay/record date) is the next lineage step.
+
 ## D-011 Pinned dependency versions
 The development machine's application-control policy only allows certain compiled wheels
 (pydantic-core in particular) to load. Versions are pinned to ones known to work.

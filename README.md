@@ -20,8 +20,11 @@ as well as "what was paid?".
 - **"As known on" replay.** A slider rebuilds every event using only the filings public on a chosen
   date. Two clocks: business time (ex / record / pay) and knowledge time (filing date).
 - **Version history.** Every filing that touched an event, with the exact sentence quoted.
-- **Source viewer.** One click from any number to the filing: the sentence highlighted in context,
-  the full text the extractors read, and the original document as filed (sandboxed), with its SHA-256.
+- **Source viewer and lineage.** One click from any number to the filing: the sentence highlighted in
+  context, the full text the extractors read, and every original document and image, served from a
+  local byte-for-byte archive of the submission. A lineage panel traces SEC URL → raw archive (SHA-256,
+  re-verifiable on demand, downloadable) → extracted text → statements (with the code version that
+  produced them) → dividend events.
 - **Calendars.** A year × month payment calendar per company, and a cross-company month view of
   announcements, ex, record and pay dates.
 - **Six markets, one source.** Foreign private issuers furnish their home-market announcements on
@@ -84,6 +87,7 @@ cp .env.example .env              # put your contact address in SEC_USER_AGENT
 .venv/Scripts/python.exe -m fructus.pipeline xbrl        # issuers' XBRL per-share dividends (US)
 .venv/Scripts/python.exe -m fructus.pipeline llm --budget 20   # optional: needs Ollama running
 .venv/Scripts/python.exe -m fructus.pipeline resolve     # events, checks, forecasts
+.venv/Scripts/python.exe -m fructus.pipeline archive     # backfill + verify raw submissions (new ingests archive automatically)
 
 # app
 .venv/Scripts/python.exe -m uvicorn fructus.app:app --app-dir src --port 8077

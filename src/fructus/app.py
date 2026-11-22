@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -88,8 +88,80 @@ def filing_detail(accession: str) -> dict:
         s["passage"] = text[max(0, pos - 700): pos + 900] if pos >= 0 else None
         s["passage_start"] = max(0, pos - 700) if pos >= 0 else None
     sec_folder = f"https://www.sec.gov/Archives/edgar/data/{f['cik']}/{accession.replace('-', '')}/"
+    raw = sec.submission(f["cik"], accession)
+    docs = [{k: d[k] for k in ("sequence", "type", "filename", "description")} | {"chars": len(d["body"])}
+            for d in sec.documents(raw)] if raw else []
+    primary = f["url"].rsplit("/", 1)[-1] if f["url"] else None
+    events = sorted({s["event_id"] for s in sts if s["event_id"]})
+    lineage = {
+        "source_url": sec.submission_url(f["cik"], accession) if f["sha256"] else None,
+        "accepted_at": f["accepted_at"], "fetched_at": f["fetched_at"],
+        "archive": {"path": str(sec.raw_path(f["cik"], accession).relative_to(sec.RAW_DIR.parent.parent)).replace("\\", "/"),
+                    "present": raw is not None, "bytes": f["raw_bytes"], "verified": f["raw_verified"],
+                    "archived_at": f["archived_at"]},
+        "sha256": f["sha256"],
+        "text": {"chars": len(text)},
+        "extractors": sorted({s["extractor"] or s["method"] for s in sts}),
+        "statements": len(sts), "statements_used": sum(1 for s in sts if s["event_id"]), "events": events,
+    }
     return {"filing": f, "statements": sts, "text_chars": len(text), "sec_index": f"{sec_folder}{accession}-index.htm",
-            "has_original": bool(f["url"]) and not f["url"].endswith("-index.htm")}
+            "has_original": bool(raw) or (bool(f["url"]) and not f["url"].endswith("-index.htm")),
+            "documents": docs, "primary": primary, "lineage": lineage}
+
+
+@app.get("/api/filings/{accession}/verify")
+def verify_filing(accession: str) -> dict:
+    """Recompute the SHA-256 of the archived raw submission now and compare it with the hash recorded
+    when the filing was first read. Proves the archive is the document the extractors saw."""
+    from . import sec
+    f = _filing(accession)
+    raw = sec.submission(f["cik"], accession)
+    if raw is None:
+        return {"archived": False, "match": None, "recorded": f["sha256"]}
+    now = sec.sha256(raw)
+    return {"archived": True, "match": now == f["sha256"], "recorded": f["sha256"], "computed": now, "bytes": len(raw),
+            "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+
+@app.get("/filings/{accession}/raw", include_in_schema=False)
+def filing_raw(accession: str):
+    """Download the archived complete submission, exactly as SEC served it (gzip)."""
+    from . import sec
+    f = _filing(accession)
+    p = sec.raw_path(f["cik"], accession)
+    if not p.exists():
+        raise HTTPException(404, "not archived yet")
+    return FileResponse(p, media_type="application/gzip", filename=f"{accession}.txt.gz")
+
+
+_IMG = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".png": "image/png"}
+_CSP = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:"
+
+
+@app.get("/filings/{accession}/doc/{filename}", include_in_schema=False)
+def filing_document(accession: str, filename: str):
+    """One document from the archived submission: HTML, text, or an image (uudecoded). Served for a
+    sandboxed iframe. Relative links resolve to this same route, so images load from the archive,
+    not from SEC: the page renders fully offline."""
+    import html as _html
+    from . import sec
+    f = _filing(accession)
+    raw = sec.submission(f["cik"], accession)
+    if raw is None:
+        raise HTTPException(404, "not archived yet")
+    doc = next((d for d in sec.documents(raw) if d["filename"].lower() == filename.lower()), None)
+    if doc is None:
+        raise HTTPException(404, "no such document in this filing")
+    ext = Path(filename).suffix.lower()
+    if ext in _IMG:
+        return Response(sec.uudecode(doc["body"]), media_type=_IMG[ext], headers={"Cache-Control": "max-age=86400"})
+    body = doc["body"]
+    if ext in (".htm", ".html") or re.search(r"(?i)<html|<body|<div|<p[ >]", body[:5000]):
+        base = f'<base href="/filings/{accession}/doc/">'
+        body = re.sub(r"(?i)<head[^>]*>", lambda m: m.group(0) + base, body, count=1) if re.search(r"(?i)<head", body) else base + body
+    else:
+        body = f"<pre style='white-space:pre-wrap;font:13px monospace'>{_html.escape(body)}</pre>"
+    return HTMLResponse(body, headers={"Content-Security-Policy": _CSP, "X-Content-Type-Options": "nosniff"})
 
 
 @app.get("/api/filings/{accession}/text", response_class=PlainTextResponse)
@@ -108,10 +180,13 @@ def filing_original(accession: str):
 
     Filings are third-party HTML: scripts are blocked by a strict Content-Security-Policy (and by the
     iframe sandbox on the page), relative image links are pointed back at SEC with a <base> tag."""
+    from fastapi.responses import RedirectResponse
     from . import sec
     f = _filing(accession)
     if not f["url"] or f["url"].endswith("-index.htm"):
         raise HTTPException(404, "no primary document for this filing")
+    if sec.raw_path(f["cik"], accession).exists():   # prefer the local archive
+        return RedirectResponse(f"/filings/{accession}/doc/{f['url'].rsplit('/', 1)[-1]}")
     raw = sec.primary_document(f["cik"], accession, f["url"])
     folder = f["url"].rsplit("/", 1)[0] + "/"
     body = raw.decode("utf-8", errors="replace")

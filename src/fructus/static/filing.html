@@ -18,6 +18,14 @@
   #fulltext { white-space: pre-wrap; font: 12.5px/1.5 var(--mono); max-height: 78vh; overflow: auto; background: var(--surface-1);
     border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
   .meta td { border: none; padding: 2px 12px 2px 0; }
+  .lineage { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 14px; }
+  .ln { display: grid; grid-template-columns: 26px 1fr; gap: 10px; padding: 9px 0; position: relative; }
+  .ln + .ln { border-top: 1px dashed var(--border); }
+  .ln-n { width: 22px; height: 22px; border-radius: 50%; background: var(--surface-2); border: 1px solid var(--border);
+    font: 600 11.5px/20px var(--mono); text-align: center; color: var(--text-secondary); }
+  .ln-t { font-weight: 600; font-size: 13px; }
+  .ln-b { font-size: 12.5px; color: var(--text-secondary); margin-top: 2px; }
+  #docsel { font: inherit; padding: 3px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--surface-1); color: var(--text-primary); max-width: 100%; }
 </style>
 </head>
 <body>
@@ -27,6 +35,9 @@
   <h1 id="title">Source filing</h1>
   <div class="card"><table class="meta" id="meta"></table></div>
 
+  <h2>Lineage</h2>
+  <div class="lineage" id="lineage"></div>
+
   <div class="tabs">
     <button data-tab="extracted" class="on">What we extracted (in context)</button>
     <button data-tab="original">Original document, as filed</button>
@@ -34,8 +45,8 @@
   </div>
   <div id="tab-extracted"></div>
   <div id="tab-original" hidden>
-    <p class="muted" style="font-size:12.5px">The issuer's primary document, fetched from SEC and shown in a sandboxed frame (scripts disabled).
-      Exhibits such as press releases may be separate documents: see the <a id="idxlink" target="_blank" rel="noopener">filing index ↗</a>.</p>
+    <div class="controls" id="docpick"></div>
+    <p class="muted" style="font-size:12.5px" id="orignote">Shown in a sandboxed frame (scripts disabled). <a id="idxlink" target="_blank" rel="noopener">Filing index on SEC ↗</a></p>
     <div id="origwrap"></div>
   </div>
   <div id="tab-text" hidden>
@@ -59,10 +70,50 @@ function show(tab) {
   if (tab === "text" && !textLoaded) loadText();
   if (tab === "original" && !origLoaded) {
     origLoaded = true;
-    $("#origwrap").innerHTML = data.has_original
-      ? `<iframe class="orig" sandbox="" referrerpolicy="no-referrer" src="/filings/${acc}/original" title="Original filing"></iframe>`
-      : `<div class="card muted">No primary document for this record (it comes from XBRL facts). Open the filing index instead.</div>`;
+    const docs = data.documents.filter((x) => !/\.(jpg|jpeg|gif|png|xml|xsd|zip|xlsx|json|pdf)$/i.test(x.filename) && !/^EX-10[01]/.test(x.type));
+    if (docs.length) {
+      // served from the local archive: every document in the submission, images included
+      $("#docpick").innerHTML = `<label><b>Document</b></label><select id="docsel">${docs.map((x) =>
+        `<option value="${esc(x.filename)}" ${x.filename === data.primary ? "selected" : ""}>${esc(x.type)} · ${esc(x.filename)}${x.description ? " · " + esc(x.description) : ""}</option>`).join("")}</select>
+        <span class="badge good">local archive</span>`;
+      const load = () => ($("#origwrap").innerHTML = `<iframe class="orig" sandbox="" referrerpolicy="no-referrer" src="/filings/${acc}/doc/${encodeURIComponent($("#docsel").value)}" title="Original filing document"></iframe>`);
+      $("#docsel").onchange = load;
+      load();
+    } else {
+      $("#origwrap").innerHTML = data.has_original
+        ? `<p class="muted" style="font-size:12.5px">Not archived yet: fetched from SEC.</p><iframe class="orig" sandbox="" referrerpolicy="no-referrer" src="/filings/${acc}/original" title="Original filing"></iframe>`
+        : `<div class="card muted">No primary document for this record (it comes from XBRL facts). Open the filing index instead.</div>`;
+    }
   }
+}
+
+function drawLineage(d) {
+  const L = d.lineage, a = L.archive, f = d.filing;
+  const step = (n, title, body) => `<div class="ln"><div class="ln-n">${n}</div><div><div class="ln-t">${title}</div><div class="ln-b">${body}</div></div></div>`;
+  const status = a.present ? (a.verified === 1 ? `<span class="badge good">✓ verified</span>` : a.verified === 0 ? `<span class="badge crit">✕ hash mismatch</span>` : `<span class="badge warn">not yet verified</span>`)
+    : `<span class="badge warn">not archived yet</span>`;
+  $("#lineage").innerHTML = (f.sha256 ? [
+    step(1, "Source: SEC EDGAR", `<a href="${L.source_url}" target="_blank" rel="noopener" class="mono" style="word-break:break-all">${esc(L.source_url)}</a><br>accepted by SEC ${esc(L.accepted_at ?? f.filing_date)} · fetched ${esc(L.fetched_at ?? "—")}`),
+    step(2, "Raw archive (byte for byte)", `${status} ${a.present ? `${(a.bytes / 1024).toFixed(0)} KB · <span class="mono">${esc(a.path)}</span> · <a href="/filings/${acc}/raw">download</a>` : ""}
+      <br>SHA-256 recorded at first read: <span class="mono" style="word-break:break-all">${esc(L.sha256)}</span>
+      ${a.present ? `<br><button id="verify">Verify now</button> <span id="vres" class="muted"></span>` : ""}`),
+    step(3, "Extracted text", `${L.text.chars.toLocaleString()} characters: every text document, tags stripped (see the <i>Full extracted text</i> tab)`),
+    step(4, "Statements", `${L.statements} extracted, ${L.statements_used} used · by <span class="mono">${L.extractors.map(esc).join(", ") || "—"}</span>`),
+    step(5, "Dividend events", L.events.length ? L.events.map((id) => `<a href="/company/${f.ticker}">#${id}</a>`).join(" ") : `<span class="muted">none: nothing from this filing reached an event</span>`),
+  ] : [
+    step(1, "Source: issuer's XBRL financial data", `SEC company facts API · filing <span class="mono">${f.accession}</span> · <a href="${d.sec_index}" target="_blank" rel="noopener">index ↗</a>`),
+    step(2, "Statements", `${L.statements} quarterly fact(s) · by <span class="mono">${L.extractors.map(esc).join(", ")}</span>`),
+    step(3, "Dividend events", L.events.map((id) => `<a href="/company/${f.ticker}">#${id}</a>`).join(" ") || "none"),
+  ]).join("");
+  const b = $("#verify");
+  if (b) b.onclick = () => {
+    b.disabled = true; $("#vres").textContent = "hashing…";
+    api(`/api/filings/${acc}/verify`).then((v) => {
+      $("#vres").innerHTML = v.match ? `<span style="color:var(--good)">✓ archive SHA-256 matches (${v.bytes.toLocaleString()} bytes, checked ${v.checked_at})</span>`
+        : `<span style="color:var(--critical)">✕ mismatch: archive hashes to ${esc(v.computed)}</span>`;
+      b.disabled = false;
+    });
+  };
 }
 
 // highlight the quote inside a passage, tolerant of whitespace differences
@@ -83,6 +134,7 @@ api(`/api/filings/${acc}`).then((d) => {
   $("#crumb").innerHTML = `<a href="/?c=${f.ticker}">Explorer</a> / <a href="/company/${f.ticker}">${f.ticker}</a> / source filing`;
   $("#title").textContent = `${f.ticker} · ${f.form} · filed ${f.filing_date}`;
   $("#idxlink").href = d.sec_index;
+  drawLineage(d);
   $("#meta").innerHTML = `
     <tr><td class="muted">Title</td><td>${esc(f.title || "—")}</td></tr>
     <tr><td class="muted">Accession</td><td class="mono">${f.accession}</td></tr>

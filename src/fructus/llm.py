@@ -136,7 +136,7 @@ def run_llm(budget: int = 30, tickers=None, log=print) -> None:
             grounded = int(bool(quote) and _norm(quote)[:120] in norm_text)
             cur = con.execute(
                 "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,ex_date,record_date,"
-                "pay_date,quote,grounded,confidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "pay_date,quote,grounded,confidence,extractor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'llm@" + OLLAMA_MODEL.replace("'", "") + "')",
                 (f["accession"], f["ticker"], "llm", it.get("kind"), it.get("status"), _num(it.get("amount")),
                  it.get("currency") if it.get("currency") not in ("null", "") else None, it.get("unit"),
                  _date(it.get("ex_date")), _date(it.get("record_date")), _date(it.get("pay_date")), quote, grounded, None))

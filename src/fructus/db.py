@@ -139,6 +139,11 @@ MIGRATIONS = [
     # XBRL-sourced statements describe a fiscal period, not a dated event
     "ALTER TABLE statements ADD COLUMN period_start TEXT",
     "ALTER TABLE statements ADD COLUMN period_end TEXT",
+    # provenance: which code produced a statement, and the archived raw submission behind each filing
+    "ALTER TABLE statements ADD COLUMN extractor TEXT",
+    "ALTER TABLE filings ADD COLUMN raw_bytes INTEGER",
+    "ALTER TABLE filings ADD COLUMN raw_verified INTEGER",   # 1 = archive hash equals the hash recorded at first read
+    "ALTER TABLE filings ADD COLUMN archived_at TEXT",
 ]
 
 

@@ -107,20 +107,47 @@ def html_to_text(raw: str) -> str:
     return s.strip()
 
 
+def submission_url(cik: int, accession: str) -> str:
+    return f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{accession}.txt"
+
+
+def raw_path(cik: int, accession: str) -> Path:
+    return RAW_DIR / str(cik) / f"{accession}.submission.txt.gz"
+
+
+def fetch_submission(cik: int, accession: str) -> bytes:
+    """Download the complete submission (every document, images uuencoded) and archive it, gzipped,
+    byte for byte. This archive is the root of the lineage: everything else is derived from it."""
+    raw = _get(submission_url(cik, accession)).content
+    p = raw_path(cik, accession)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(gzip.compress(raw, compresslevel=6))
+    return raw
+
+
+def submission(cik: int, accession: str) -> bytes | None:
+    """The archived raw submission, or None if it was never archived."""
+    p = raw_path(cik, accession)
+    return gzip.decompress(p.read_bytes()) if p.exists() else None
+
+
+def sha256(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
 def filing_text(cik: int, accession: str) -> tuple[str, str]:
     """Plain text of every text document in a filing, plus SHA-256 of the raw submission.
 
     Uses the complete submission file (<accession>.txt): one request returns the cover document
-    and all exhibits, which is where press releases usually sit. Binary parts are skipped.
-    Cached as gzip so the raw zone stays small.
+    and all exhibits, which is where press releases usually sit. The raw bytes are archived
+    (fetch_submission); the extracted text is cached separately for speed.
     """
     path = RAW_DIR / str(cik) / f"{accession}.txt.gz"
     meta = path.with_suffix(".sha256")
     if path.exists() and meta.exists():
         return gzip.decompress(path.read_bytes()).decode("utf-8"), meta.read_text().strip()
-    url = f"https://www.sec.gov/Archives/edgar/data/{cik}/{accession.replace('-', '')}/{accession}.txt"
-    raw = _get(url).content
-    digest = hashlib.sha256(raw).hexdigest()
+    raw = submission(cik, accession) or fetch_submission(cik, accession)
+    digest = sha256(raw)
     body = raw.decode("utf-8", errors="replace")
     parts = []
     for doc in _DOC_RE.findall(body):
@@ -137,6 +164,44 @@ def filing_text(cik: int, accession: str) -> tuple[str, str]:
     path.write_bytes(gzip.compress(text.encode("utf-8")))
     meta.write_text(digest)
     return text, digest
+
+
+_DESC_RE = re.compile(r"<DESCRIPTION>([^\n<]+)", re.I)
+_SEQ_RE = re.compile(r"<SEQUENCE>([^\n<]+)", re.I)
+
+
+def documents(raw: bytes) -> list[dict]:
+    """Every document inside a complete submission: sequence, type, filename, description, and its body."""
+    body = raw.decode("utf-8", errors="replace")
+    out = []
+    for doc in _DOC_RE.findall(body):
+        g = lambda rx: (rx.search(doc).group(1).strip() if rx.search(doc) else "")  # noqa: E731
+        m = _TEXT_RE.search(doc)
+        out.append({"sequence": g(_SEQ_RE), "type": g(_TYPE_RE), "filename": g(_FNAME_RE),
+                    "description": g(_DESC_RE), "body": m.group(1) if m else ""})
+    return out
+
+
+def uudecode(body: str) -> bytes:
+    """Images inside EDGAR submissions are uuencoded text. Decode them back to bytes."""
+    import binascii
+    out, inside = bytearray(), False
+    for line in body.splitlines():
+        if line.startswith("begin "):
+            inside = True
+            continue
+        if not inside:
+            continue
+        if line.strip() == "end":
+            break
+        if not line:
+            continue
+        try:
+            out += binascii.a2b_uu(line)
+        except binascii.Error:  # some encoders pad lines oddly; recompute the length from the first char
+            nbytes = (((ord(line[0]) - 32) & 63) * 4 + 5) // 3
+            out += binascii.a2b_uu(line[:nbytes])
+    return bytes(out)
 
 
 def primary_document(cik: int, accession: str, url: str) -> bytes:

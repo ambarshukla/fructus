@@ -6,6 +6,7 @@ Steps:
   xbrl      pull per-share dividends from issuers' XBRL facts (US)  (network)
   llm       second-opinion extraction with local Ollama on hard cases, fill the review queue
   resolve   statements -> events + versions, derive ex-dates, split-adjust, run checks, forecasts
+  archive   store every filing's complete raw submission and verify it against the recorded SHA-256
   all       ingest, xbrl, resolve
 """
 
@@ -16,7 +17,7 @@ import argparse
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("step", choices=["ingest", "reparse", "xbrl", "llm", "resolve", "all"])
+    p.add_argument("step", choices=["ingest", "reparse", "xbrl", "llm", "resolve", "archive", "all"])
     p.add_argument("--tickers", default="")
     p.add_argument("--refresh", action="store_true")
     p.add_argument("--budget", type=int, default=30, help="max filings sent to the LLM in this run")
@@ -32,6 +33,9 @@ def main() -> None:
     if a.step in ("xbrl", "all"):
         from .xbrl import load_xbrl
         load_xbrl(tickers)
+    if a.step == "archive":
+        from .archive import archive_all
+        archive_all()
     if a.step == "llm":
         from .llm import run_llm
         run_llm(budget=a.budget, tickers=tickers)

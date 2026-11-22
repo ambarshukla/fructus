@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from . import rules, sec
 from .db import connect
-from .settings import companies
+from .settings import CODE_VERSION, companies
 
 US_ITEMS = {"8.01", "2.02", "7.01"}  # other events, results of operations, Reg FD
 # UK filers title their 6-Ks; these titles never carry a dividend declaration.
@@ -33,6 +33,19 @@ def wanted(company: dict, f: dict) -> bool:
     if company["market"] == "UK" and f["title"] and UK_NOISE.search(f["title"]):
         return False
     return True
+
+
+def write_rule_statements(con, accession: str, ticker: str, extracted: list) -> int:
+    """Replace a filing's rule statements. Each row records the code version that produced it."""
+    con.execute("DELETE FROM statements WHERE accession=? AND method='rule'", (accession,))
+    for st in extracted:
+        d = st.as_dict()
+        con.execute(
+            "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,ex_date,record_date,"
+            "pay_date,quote,grounded,confidence,extractor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (accession, ticker, "rule", d["kind"], d["status"], d["amount"], d["currency"], d["unit"], d["ex_date"],
+             d["record_date"], d["pay_date"], d["quote"], 1, d["confidence"], f"rules@{CODE_VERSION}"))
+    return len(extracted)
 
 
 def ingest(tickers: list[str] | None = None, refresh: bool = False, log=print) -> dict:
@@ -63,25 +76,19 @@ def ingest(tickers: list[str] | None = None, refresh: bool = False, log=print) -
             # extract BEFORE opening the write transaction: on a large annual report this takes seconds,
             # and holding the lock that long blocks the API and a concurrent LLM run
             extracted = rules.extract(text, c["market"]) if mentions else []
-            con.execute("DELETE FROM statements WHERE accession=? AND method='rule'", (f["accession"],))
+            raw = sec.submission(c["cik"], f["accession"])   # archived by filing_text on first fetch
+            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
             con.execute(
-                "INSERT OR REPLACE INTO filings VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT OR REPLACE INTO filings (accession,ticker,cik,form,filing_date,accepted_at,title,url,sha256,n_chars,"
+                "mentions_dividend,fetched_at,raw_bytes,raw_verified,archived_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (f["accession"], c["ticker"], c["cik"], f["form"], f["filing_date"], f["accepted_at"],
-                 f["title"] or f["items"], f["url"], digest, len(text), int(mentions),
-                 datetime.now(timezone.utc).isoformat(timespec="seconds")),
+                 f["title"] or f["items"], f["url"], digest, len(text), int(mentions), now,
+                 len(raw) if raw else None, (int(sec.sha256(raw) == digest) if raw else None), now if raw else None),
             )
             n_new += 1
             if mentions:
                 n_div += 1
-                for st in extracted:
-                    d = st.as_dict()
-                    con.execute(
-                        "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,"
-                        "ex_date,record_date,pay_date,quote,grounded,confidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                        (f["accession"], c["ticker"], "rule", d["kind"], d["status"], d["amount"], d["currency"],
-                         d["unit"], d["ex_date"], d["record_date"], d["pay_date"], d["quote"], 1, d["confidence"]),
-                    )
-                    n_stmt += 1
+                n_stmt += write_rule_statements(con, f["accession"], c["ticker"], extracted)
             con.commit()
         summary[c["ticker"]] = {"listed": len(listed), "screened": len(todo), "fetched": n_new,
                                 "mention_dividend": n_div, "statements": n_stmt}
@@ -102,16 +109,7 @@ def reparse(log=print) -> int:
     for f in con.execute("SELECT accession, ticker, cik FROM filings WHERE mentions_dividend=1").fetchall():
         text, _ = sec.filing_text(f["cik"], f["accession"])
         extracted = rules.extract(text, cos[f["ticker"]]["market"])
-        con.execute("DELETE FROM statements WHERE accession=? AND method='rule'", (f["accession"],))
-        for st in extracted:
-            d = st.as_dict()
-            con.execute(
-                "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,"
-                "ex_date,record_date,pay_date,quote,grounded,confidence) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (f["accession"], f["ticker"], "rule", d["kind"], d["status"], d["amount"], d["currency"],
-                 d["unit"], d["ex_date"], d["record_date"], d["pay_date"], d["quote"], 1, d["confidence"]),
-            )
-            n += 1
+        n += write_rule_statements(con, f["accession"], f["ticker"], extracted)
         con.commit()
     log(f"reparsed: {n} rule statements")
     from .llm import rereview
