@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fructus · explorer</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/common.js"></script>
+<style>
+  body { overflow: hidden; }
+  .shell { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: calc(100vh - 51px); }
+  .side { border-right: 1px solid var(--border); background: var(--surface-1); display: flex; flex-direction: column; min-height: 0; }
+  .side .search { padding: 12px; border-bottom: 1px solid var(--border); }
+  .side input { width: 100%; font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text-primary); }
+  .side input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .side .count { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
+  .list { overflow-y: auto; flex: 1; padding: 4px 0 20px; }
+  .grp > summary { list-style: none; cursor: pointer; padding: 8px 12px 4px; font-size: 12px; font-weight: 650;
+    color: var(--text-secondary); text-transform: uppercase; letter-spacing: .04em; display: flex; justify-content: space-between; }
+  .grp > summary::-webkit-details-marker { display: none; }
+  .grp > summary::before { content: "▾"; margin-right: 6px; color: var(--text-muted); }
+  .grp:not([open]) > summary::before { content: "▸"; }
+  .grp > summary span:first-child { flex: 1; }
+  .co-row { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 26px; cursor: pointer; color: var(--text-primary);
+    border-left: 3px solid transparent; }
+  .co-row:hover { background: var(--surface-2); text-decoration: none; }
+  .co-row.on { background: var(--surface-2); border-left-color: var(--accent); }
+  .co-row .tk { font-family: var(--mono); font-weight: 700; font-size: 12.5px; min-width: 46px; }
+  .co-row .nm { flex: 1; font-size: 13px; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .co-row .fl { font-size: 11px; color: var(--critical); }
+  .co-row .ct { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+  .pane { overflow-y: auto; min-height: 0; }
+  .pane-inner { max-width: 1040px; padding: 20px 28px 60px; }
+  .yr { font-size: 13px; font-weight: 650; color: var(--text-secondary); margin: 20px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
+  .ev { display: grid; grid-template-columns: 16px 118px 1fr auto; gap: 10px; align-items: start; padding: 8px 6px; border-radius: 6px; }
+  .ev:hover { background: var(--surface-1); }
+  .ev .amt { font-family: var(--mono); font-weight: 650; font-size: 14px; }
+  .ev .amt.cx { text-decoration: line-through; color: var(--critical); }
+  .ev .path { font-size: 12.5px; color: var(--text-secondary); }
+  .ev .path b { color: var(--text-primary); font-weight: 600; font-family: var(--mono); font-size: 12px; }
+  .ev .path .arr { color: var(--text-muted); margin: 0 4px; }
+  .ev .src { text-align: right; white-space: nowrap; font-size: 12.5px; }
+  .ev details { grid-column: 2 / 5; font-size: 12.5px; }
+  .ev details summary { cursor: pointer; color: var(--text-muted); font-size: 12px; }
+  .ev .vl { margin: 6px 0 2px; padding-left: 12px; border-left: 2px solid var(--border); }
+  .ev .vl div { margin: 3px 0; }
+  .ev .mk { width: 10px; height: 10px; border-radius: 50%; margin-top: 5px; }
+  .empty { color: var(--text-muted); padding: 60px 0; text-align: center; }
+  .mini { background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; position: relative; margin-top: 10px; }
+  .mini text { fill: var(--text-secondary); font-size: 11px; }
+  .cc { display: inline-block; font: 600 10.5px/1 var(--mono); padding: 2px 4px; border-radius: 3px; border: 1px solid var(--border);
+    color: var(--text-secondary); background: var(--surface-2); margin-right: 4px; vertical-align: 1px; letter-spacing: 0; }
+  .hdr { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
+  @media (max-width: 820px) {
+    body { overflow: auto; }
+    .shell { grid-template-columns: 1fr; height: auto; }
+    .side { border-right: none; border-bottom: 1px solid var(--border); max-height: 46vh; }
+    .pane-inner { padding: 16px; }
+    .ev { grid-template-columns: 14px 96px 1fr; }
+    .ev .src { grid-column: 2 / 4; text-align: left; }
+  }
+</style>
+</head>
+<body>
+<div id="nav"></div>
+<div class="shell">
+  <aside class="side">
+    <div class="search">
+      <input id="q" type="search" placeholder="Search ticker, company or country…" autocomplete="off" aria-label="Search companies">
+      <div class="count" id="count"></div>
+    </div>
+    <nav class="list" id="list" aria-label="Companies by country"></nav>
+  </aside>
+  <section class="pane" id="pane"><div class="pane-inner" id="detail"><div class="empty">Pick a company on the left.</div></div></section>
+</div>
+<script>
+$("#nav").innerHTML = nav("/");
+// country-code badges (flag emoji don't render on Windows)
+const FLAG = Object.fromEntries(["US", "UK", "DE", "FR", "JP", "KR"].map((k) => [k, `<span class="cc">${k}</span>`]));
+let companies = [], current = null;
+
+api("/api/companies").then((cos) => {
+  companies = cos;
+  renderList();
+  const start = new URLSearchParams(location.search).get("c");
+  select(start && cos.find((c) => c.ticker === start.toUpperCase()) ? start.toUpperCase() : cos[0].ticker, false);
+});
+window.addEventListener("popstate", () => {
+  const t = new URLSearchParams(location.search).get("c");
+  if (t) select(t, false);
+});
+
+$("#q").addEventListener("input", renderList);
+$("#q").addEventListener("keydown", (e) => {          // Enter opens the first match
+  if (e.key === "Enter") { const first = $("#list .co-row"); if (first) select(first.dataset.t); }
+});
+
+function renderList() {
+  const q = $("#q").value.trim().toLowerCase();
+  const match = (c) => !q || c.ticker.toLowerCase().includes(q) || c.name.toLowerCase().includes(q)
+    || (MARKET_NAME[c.market] || "").toLowerCase().includes(q) || c.market.toLowerCase() === q;
+  const shown = companies.filter(match);
+  $("#count").textContent = q ? `${shown.length} of ${companies.length} companies` : `${companies.length} companies · ${Object.keys(FLAG).length} countries`;
+  const groups = {};
+  shown.forEach((c) => (groups[c.market] ??= []).push(c));
+  $("#list").innerHTML = Object.keys(FLAG).filter((m) => groups[m]).map((m) => `
+    <details class="grp" open><summary><span>${FLAG[m]} ${MARKET_NAME[m]}</span><span>${groups[m].length}</span></summary>
+      ${groups[m].sort((a, b) => a.name.localeCompare(b.name)).map((c) => `
+        <a class="co-row ${c.ticker === current ? "on" : ""}" data-t="${c.ticker}" href="/?c=${c.ticker}">
+          <span class="tk">${c.ticker}</span><span class="nm">${esc(c.name)}</span>
+          ${c.cancelled ? `<span class="fl" title="${c.cancelled} cancelled">✕</span>` : ""}
+          <span class="ct" title="dividend events">${c.events ?? 0}</span></a>`).join("")}
+    </details>`).join("") || `<div class="empty" style="padding:30px 12px">No company matches “${esc(q)}”.</div>`;
+  document.querySelectorAll(".co-row").forEach((a) => (a.onclick = (e) => { e.preventDefault(); select(a.dataset.t); }));
+}
+
+function select(ticker, push = true) {
+  current = ticker;
+  document.querySelectorAll(".co-row").forEach((a) => a.classList.toggle("on", a.dataset.t === ticker));
+  if (push) history.pushState(null, "", `/?c=${ticker}`);
+  $("#detail").innerHTML = `<div class="empty">Loading ${ticker}…</div>`;
+  api(`/api/companies/${ticker}`).then((d) => { if (current === ticker) renderDetail(d); });
+}
+
+const fmtD = (s) => s ? new Date(s + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null;
+
+function renderDetail(d) {
+  const c = d.company, m = d.market;
+  document.title = `fructus · ${c.ticker} ${c.name}`;
+  $("#pane").scrollTop = 0;
+  const evs = [...d.events].sort((a, b) => (b.pay_date || b.record_date || b.ex_date || b.first_seen).localeCompare(a.pay_date || a.record_date || a.ex_date || a.first_seen));
+  const firm = evs.filter((e) => ["paid", "declared"].includes(e.status) && e.amount != null && e.kind !== "policy");
+  const latest = firm[0];
+  const issues = d.events.flatMap((e) => e.checks).concat(d.company_checks).filter((k) => k.result === "warn" || k.result === "fail").length;
+
+  let h = `<div class="hdr"><div>
+      <div class="muted" style="font-size:12.5px">${FLAG[c.market]} ${esc(m.name)} · ${c.form}${c.market === "US" ? " + 10-Q/10-K + XBRL" : ""} · CIK ${c.cik}</div>
+      <h1 style="margin:2px 0"><span class="mono">${c.ticker}</span> ${esc(c.name)}</h1>
+      <div class="muted" style="max-width:640px">${esc(c.look_for)}</div></div>
+    <div style="text-align:right"><a href="/company/${c.ticker}"><b>Full analysis →</b></a><br>
+      <span class="muted" style="font-size:12px">as-known-on replay, calendar, checks, forecasts</span></div></div>
+    <div class="tiles">
+      <div class="tile"><div class="v">${latest ? money(latest.amount, latest.currency) : "—"}</div><div class="k">latest ${latest ? latest.kind : "dividend"}${latest?.pay_date ? " · " + fmtD(latest.pay_date) : ""}</div></div>
+      <div class="tile"><div class="v">${d.events.filter((e) => e.kind !== "policy").length}</div><div class="k">dividend events</div></div>
+      <div class="tile"><div class="v">${d.events.filter((e) => e.status === "cancelled").length}</div><div class="k">cancelled</div></div>
+      <div class="tile"><div class="v">${issues}</div><div class="k">checks to look at</div></div>
+    </div>
+    <div class="mini" id="mini"><div class="tip" id="tip"></div></div>
+    <div class="legend" style="margin-top:6px"><span><span class="dot" style="background:var(--series-1)"></span>regular / interim / final</span>
+      <span><span class="dot" style="background:var(--series-2)"></span>special</span><span><span class="dot" style="background:var(--series-3)"></span>variable</span>
+      <span style="color:var(--critical)">✕ cancelled · ┆ suspended</span><span class="muted">plotted on pay date (record date if none)</span></div>`;
+
+  // history, newest first, grouped by year
+  let year = null;
+  const windows = (c.windows || []).map((w) => [String(w[0]), String(w[1])]);
+  for (const e of evs) {
+    const when = e.pay_date || e.record_date || e.ex_date || e.first_seen;
+    const y = when.slice(0, 4);
+    if (y !== year) {
+      if (year && +year - +y > 1) {
+        for (let g = +year - 1; g > +y; g--) {
+          const scanned = windows.some(([a, b]) => a <= `${g}-12-31` && b >= `${g}-01-01`);
+          h += `<div class="yr">${g} <span class="muted" style="font-weight:400">· ${scanned ? "no dividend events found" : "not scanned"}</span></div>`;
+        }
+      }
+      year = y;
+      const tot = firm.filter((x) => (x.pay_date || x.record_date || x.first_seen).startsWith(y) && x.kind !== "special");
+      const ccy = tot[0]?.currency;
+      const sum = tot.filter((x) => x.currency === ccy).reduce((s, x) => s + x.amount, 0);
+      h += `<div class="yr">${y}${sum ? ` <span class="muted" style="font-weight:400">· regular total ${money(sum, ccy)}</span>` : ""}</div>`;
+    }
+    h += eventRow(e);
+  }
+  if (!evs.length) h += `<div class="empty">No dividend events extracted for this company yet.</div>`;
+  h += FOOTER;
+  $("#detail").innerHTML = h;
+  drawMini(d.events);
+}
+
+function eventRow(e) {
+  const vs = e.versions;
+  const first = vs[0], lastFirm = [...vs].reverse().find((v) => v.method !== "xbrl") || first;
+  const srcLink = (v, label) => `<a href="/filing/${v.accession}#s${v.statement_id}" title="${esc(v.form)} filed ${v.known_at}: open the document with this sentence highlighted">${label}</a>`;
+  if (e.kind === "policy") {
+    return `<div class="ev"><span class="mk" style="background:var(--critical)"></span><span class="amt" style="color:var(--critical)">${esc(e.status)}</span>
+      <span class="path">dividend policy statement · announced <b>${fmtD(e.first_seen)}</b><div class="quote" style="margin-top:4px">${esc(first.quote.slice(0, 220))}</div></span>
+      <span class="src">${srcLink(first, "source ↗")}</span></div>`;
+  }
+  const step = (label, d, extra = "") => d ? `<span>${label} <b>${fmtD(d)}</b>${extra}</span>` : "";
+  const path = [step("announced", e.first_seen), step("ex", e.ex_date, e.ex_date_derived ? `<span class="muted" title="derived from the market's settlement rule"> (derived)</span>` : ""),
+    step("record", e.record_date), step("paid", e.pay_date)].filter(Boolean).join(`<span class="arr">→</span>`);
+  const xOnly = vs.every((v) => v.method === "xbrl");
+  return `<div class="ev">
+    <span class="mk" style="background:${kindColor(e.kind)}"></span>
+    <span><span class="amt ${e.status === "cancelled" ? "cx" : ""}">${money(e.amount, e.currency)}</span><br>
+      <span class="muted" style="font-size:12px">${e.kind}</span></span>
+    <span class="path"><span class="pill ${e.status}">${e.status}</span> ${path}
+      ${xOnly ? `<span class="muted"> · dates unknown (from the issuer's XBRL data)</span>` : ""}</span>
+    <span class="src">${srcLink(first, "source ↗")}${vs.length > 1 && lastFirm !== first ? ` · ${srcLink(lastFirm, "latest")}` : ""}</span>
+    ${vs.length > 1 ? `<details><summary>${vs.length} filings mention this dividend</summary><div class="vl">${vs.map((v) => `
+      <div><span class="mono muted">${v.known_at}</span> · <b>${esc(v.change)}</b> · ${esc(v.form)}${v.method === "xbrl" ? " (XBRL)" : v.method === "llm" ? " (LLM, reviewed)" : ""}
+        · ${srcLink(v, "view source")} · <a href="${v.url}" target="_blank" rel="noopener">SEC ↗</a>
+        <div class="muted" style="font-size:12px">${esc((v.quote || "").slice(0, 180))}${(v.quote || "").length > 180 ? "…" : ""}</div></div>`).join("")}</div></details>` : ""}
+  </div>`;
+}
+
+function drawMini(all) {
+  const el = $("#mini"), tip = $("#tip");
+  const W = el.clientWidth, H = 170, P = { l: 52, r: 14, t: 12, b: 24 };
+  const counts = {};
+  all.forEach((e) => e.currency && (counts[e.currency] = (counts[e.currency] || 0) + 1));
+  const ccy = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
+  const pts = all.filter((e) => e.amount != null && e.currency === ccy && (e.pay_date || e.record_date));
+  const pol = all.filter((e) => e.kind === "policy");
+  if (!pts.length && !pol.length) { el.innerHTML = `<div class="muted" style="padding:16px">No dated dividends to plot.</div>`; return; }
+  const dates = [...pts.map((e) => e.pay_date || e.record_date), ...pol.map((e) => e.first_seen)].sort();
+  const x0 = new Date(dates[0]).getTime() - 30 * 864e5, x1 = Math.max(new Date(dates[dates.length - 1]).getTime(), Date.now()) + 30 * 864e5;
+  const X = (d) => P.l + ((new Date(d).getTime() - x0) / (x1 - x0)) * (W - P.l - P.r);
+  // scale to regular dividends; pin big specials to the top
+  const reg = pts.filter((e) => e.kind !== "special").map((e) => e.amount);
+  const top = Math.max(...(reg.length ? reg : pts.map((e) => e.amount)), 0.01);
+  const raw = top / 3, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= raw);
+  const ymax = Math.ceil((top * 1.08) / step) * step;
+  const Y = (v) => H - P.b - (Math.min(v, ymax) / ymax) * (H - P.t - P.b);
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" width="100%" role="img" aria-label="Dividend amounts over time">`;
+  for (let v = 0; v <= ymax + 1e-9; v += step) s += `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end">${money(v, ccy)}</text>`;
+  const y0 = new Date(x0).getUTCFullYear(), y1 = new Date(x1).getUTCFullYear();
+  const every = Math.ceil((y1 - y0 + 1) / Math.max(2, Math.floor(W / 90)));
+  for (let y = y0; y <= y1; y++) { const xx = X(`${y}-01-01`); if (xx > P.l && xx < W - P.r && (y - y0) % every === 0) s += `<text x="${xx}" y="${H - 6}" text-anchor="middle">${y}</text>`; }
+  pol.forEach((e) => (s += `<line x1="${X(e.first_seen)}" x2="${X(e.first_seen)}" y1="${P.t}" y2="${H - P.b}" stroke="var(--critical)" stroke-dasharray="4 3" stroke-width="1.5"/>`));
+  // regular series as a step line
+  const regPts = pts.filter((e) => e.kind !== "special" && e.status !== "cancelled" && e.status !== "forecast").sort((a, b) => (a.pay_date || a.record_date).localeCompare(b.pay_date || b.record_date));
+  if (regPts.length > 1) {
+    let dpath = "";
+    // break the line over long gaps: a flat line through unscanned years would claim the dividend didn't change
+    regPts.forEach((e, i) => {
+      const d = e.pay_date || e.record_date, xx = X(d), yy = Y(e.amount);
+      const gap = i ? (new Date(d) - new Date(regPts[i - 1].pay_date || regPts[i - 1].record_date)) / 864e5 : 0;
+      dpath += !i || gap > 400 ? ` M${xx} ${yy}` : ` H${xx} V${yy}`;
+    });
+    s += `<path d="${dpath}" fill="none" stroke="var(--series-1)" stroke-width="2" opacity=".55"/>`;
+  }
+  pts.forEach((e) => {
+    const xx = X(e.pay_date || e.record_date), yy = Y(e.amount), col = kindColor(e.kind);
+    if (e.status === "cancelled") s += `<g class="h" data-id="${e.id}"><path d="M${xx - 5} ${yy - 5} L${xx + 5} ${yy + 5} M${xx + 5} ${yy - 5} L${xx - 5} ${yy + 5}" stroke="var(--critical)" stroke-width="2.5"/><circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
+    else s += `<g class="h" data-id="${e.id}"><circle cx="${xx}" cy="${yy}" r="4.5" fill="${["forecast", "proposed"].includes(e.status) ? "var(--surface-1)" : col}" stroke="${["forecast", "proposed"].includes(e.status) ? col : "var(--surface-1)"}" stroke-width="2"/>${e.amount > ymax ? `<path d="M${xx} ${yy - 12} l-4 6 h8 z" fill="${col}"/>` : ""}<circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
+  });
+  s += `</svg>`;
+  el.innerHTML = s;
+  el.appendChild(tip);
+  el.querySelectorAll(".h").forEach((g) => {
+    const e = all.find((x) => x.id === +g.dataset.id);
+    g.style.cursor = "pointer";
+    g.onmousemove = (ev) => {
+      const r = el.getBoundingClientRect();
+      tip.style.display = "block";
+      tip.style.left = Math.min(ev.clientX - r.left + 12, r.width - 260) + "px";
+      tip.style.top = ev.clientY - r.top + 12 + "px";
+      tip.innerHTML = `<b>${e.kind} ${money(e.amount, e.currency)}</b> <span class="pill ${e.status}">${e.status}</span><br>paid ${e.pay_date ?? "—"} · record ${e.record_date ?? "—"}<br><span class="muted">click to open its source</span>`;
+    };
+    g.onmouseleave = () => (tip.style.display = "none");
+    g.onclick = () => (location.href = `/filing/${e.versions[0].accession}#s${e.versions[0].statement_id}`);
+  });
+}
+</script>
+</body>
+</html>

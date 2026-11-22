@@ -15,7 +15,7 @@ const kindColor = (k) => KIND_COLOR[k] ?? "var(--series-1)";
 const MARKET_NAME = { US: "United States", UK: "United Kingdom", DE: "Germany", FR: "France", JP: "Japan", KR: "South Korea" };
 
 function nav(active) {
-  const links = [["/", "Companies"], ["/calendar", "Calendar"], ["/markets", "Markets"], ["/review", "Review queue"], ["/docs", "API"]];
+  const links = [["/", "Explorer"], ["/overview", "Overview"], ["/calendar", "Calendar"], ["/markets", "Markets"], ["/review", "Review queue"], ["/docs", "API"]];
   return `<header class="top"><a class="brand" href="/">fructus<span>dividend lifecycles from primary filings</span></a>
     <nav>${links.map(([h, t]) => `<a href="${h}" class="${h === active ? "on" : ""}">${t}</a>`).join("")}</nav></header>`;
 }

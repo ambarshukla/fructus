@@ -48,7 +48,7 @@
   <div id="foot"></div>
 </main>
 <script>
-$("#nav").innerHTML = nav("/");
+$("#nav").innerHTML = nav("/overview");
 $("#foot").innerHTML = FOOTER;
 
 Promise.all([api("/api/companies"), api("/api/status"), api("/api/accuracy")]).then(([cos, st, acc]) => {

@@ -127,8 +127,7 @@ def resolve_ticker(con, c: dict) -> int:
     for s in dated:
         # a statement whose dates are long before the filing is a historical mention, not news
         key_date = s["pay_date"] or s["record_date"]
-        if key_date < (date.fromisoformat(s["filing_date"]) - timedelta(days=120)).isoformat():
-            continue
+        historical = key_date < (date.fromisoformat(s["filing_date"]) - timedelta(days=120)).isoformat()
         match = None
         for ev in events:
             if kind_class(ev["kind"]) != kind_class(s["kind"]) and not (s["kind"] == "unknown" or ev["kind"] == "unknown"):
@@ -138,6 +137,8 @@ def resolve_ticker(con, c: dict) -> int:
             if (s["pay_date"] and ev["pay_date"] == s["pay_date"]) or (s["record_date"] and ev["record_date"] == s["record_date"]):
                 match = ev
                 break
+        if match is None and historical:
+            continue  # an old dividend cited later can confirm an event, never create one
         if match is None:
             ev = new_event(s, "declared" if s["status"] not in ("forecast", "proposed", "cancelled") else s["status"])
             add_version(ev, s, "new" if s["status"] in ("declared", "approved", "mention") else s["status"])

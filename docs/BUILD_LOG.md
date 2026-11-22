@@ -37,3 +37,12 @@
   immediately showed a false "cancelled" on HSBC's Sep 2025 dividend: Hang Seng Bank's privatisation
   text. Fixed in the rules and by D-014. Years outside the scan windows are now labelled "not scanned".
 - Source viewer (D-013): highlighted passage, full extracted text, original document in a sandbox.
+
+## 2026-11-22
+- Explorer is now the home page: companies searchable and grouped by country on the left; the selected
+  company's dividend history on the right (mini chart, newest first by year, announced → ex → record →
+  paid, a source link on every dividend, every filing that touched it on expand). URL keeps the selection.
+- The mini chart breaks its line over gaps longer than ~13 months: a flat line through unscanned years
+  would claim the dividend was unchanged.
+- Resolver: a dated statement older than 120 days at filing can now confirm an existing event (not
+  create one). Toyota's FY2025 ¥50 was stuck at "proposed" because its confirmation came a year later.

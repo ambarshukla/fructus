@@ -25,6 +25,11 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
 @app.get("/", include_in_schema=False)
+def explorer():
+    return FileResponse(STATIC / "explorer.html")
+
+
+@app.get("/overview", include_in_schema=False)
 def index():
     return FileResponse(STATIC / "index.html")
 

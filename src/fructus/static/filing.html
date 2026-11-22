@@ -80,7 +80,7 @@ api(`/api/filings/${acc}`).then((d) => {
   data = d;
   const f = d.filing;
   document.title = `fructus · ${f.ticker} ${f.form} ${f.filing_date}`;
-  $("#crumb").innerHTML = `<a href="/">Companies</a> / <a href="/company/${f.ticker}">${f.ticker}</a> / source filing`;
+  $("#crumb").innerHTML = `<a href="/?c=${f.ticker}">Explorer</a> / <a href="/company/${f.ticker}">${f.ticker}</a> / source filing`;
   $("#title").textContent = `${f.ticker} · ${f.form} · filed ${f.filing_date}`;
   $("#idxlink").href = d.sec_index;
   $("#meta").innerHTML = `
