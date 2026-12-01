@@ -104,3 +104,11 @@
 - Explorer: country headings stand out (shaded, pinned while scrolling), a Ticker / Company / Dividends
   header names the count column, and a legend explains the ✕.
 - Re-reads made atomic per company (D-023): seen live as the explorer stuck on "Loading AAPL…" mid-run.
+
+## 2026-12-01 (evening): explorer chart with forecasts (D-024)
+
+- The chart under "Next dividends" now shows forecasts in their own colour, with amount and date ranges,
+  a "today" line and a past/future window picker (default 5 years back, 1 ahead); amounts split-adjusted.
+- Past dividends: a compact table (latest 8, "show all") instead of a card per dividend grouped by year.
+- Projections dated before the day they were made are no longer shown as next dividends (BP, Shell,
+  Intel, and one Devon row); the page says why instead.
