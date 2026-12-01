@@ -40,7 +40,6 @@
   .co-row .ct { font-size: 11px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
   .pane { overflow-y: auto; min-height: 0; }
   .pane-inner { max-width: 1040px; padding: 20px 28px 60px; }
-  .yr { font-size: 13px; font-weight: 650; color: var(--text-secondary); margin: 20px 0 6px; padding-bottom: 4px; border-bottom: 1px solid var(--border); }
   .ev { display: grid; grid-template-columns: 16px 118px 1fr auto; gap: 10px; align-items: start; padding: 8px 6px; border-radius: 6px; }
   .ev:hover { background: var(--surface-1); }
   .ev .amt { font-family: var(--mono); font-weight: 650; font-size: 14px; }
@@ -59,6 +58,22 @@
   .mini text { fill: var(--text-secondary); font-size: 11px; }
   .cc { display: inline-block; font: 600 10.5px/1 var(--mono); padding: 2px 4px; border-radius: 3px; border: 1px solid var(--border);
     color: var(--text-secondary); background: var(--surface-2); margin-right: 4px; vertical-align: 1px; letter-spacing: 0; }
+  .rangebar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 22px 0 0; }
+  .rangebar h2 { margin: 0 auto 0 0; }
+  .rangebar .lbl { font-size: 12px; color: var(--text-muted); margin-left: 8px; }
+  .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; }
+  .seg button { border: none; border-radius: 0; padding: 3px 10px; font-size: 12px; }
+  .seg button + button { border-left: 1px solid var(--border); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  /* past dividends: one compact row each; the filing-by-filing history opens under the row */
+  table.hist { margin-top: 8px; font-size: 12.5px; }
+  table.hist td { padding: 5px 8px; white-space: nowrap; }
+  table.hist td.dt { font-family: var(--mono); font-size: 12px; color: var(--text-secondary); }
+  table.hist td.amt { font-family: var(--mono); font-weight: 650; text-align: right; }
+  table.hist td.amt.cx { text-decoration: line-through; color: var(--critical); }
+  table.hist tr.vrow td { white-space: normal; background: var(--surface-1); }
+  table.hist.clip tr.more { display: none; }
+  table.hist button.lnk { border: none; background: none; padding: 0; color: var(--accent); font-size: 12px; }
   .hdr { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
   @media (max-width: 820px) {
     body { overflow: auto; }
@@ -88,6 +103,9 @@ $("#nav").innerHTML = nav("/");
 // country-code badges (flag emoji don't render on Windows)
 const FLAG = Object.fromEntries(["US", "UK", "DE", "FR", "JP", "KR"].map((k) => [k, `<span class="cc">${k}</span>`]));
 let companies = [], current = null;
+// the chart's time window, kept while you move between companies; cur holds the loaded company + projections
+let range = { past: 5, future: 2 }, cur = { d: null, p: null };
+const HIST_ROWS = 8;   // past dividends shown before "show all"
 
 api("/api/companies").then((cos) => {
   companies = cos;
@@ -133,7 +151,11 @@ function select(ticker, push = true) {
   if (push) history.pushState(null, "", `/?c=${ticker}`);
   $("#detail").innerHTML = `<div class="empty">Loading ${ticker}…</div>`;
   Promise.all([api(`/api/companies/${ticker}`), api(`/api/projections/${ticker}`).catch(() => null)])
-    .then(([d, p]) => { if (current === ticker) { renderDetail(d); renderProjections(p, d); } });
+    .then(([d, p]) => {
+      if (current !== ticker) return;   // a slower answer for a company you've already left
+      cur = { d, p };
+      renderDetail(d); renderProjections(p, d); drawMini();
+    });
 }
 
 const fmtD = (s) => s ? new Date(s + "T00:00:00Z").toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) : null;
@@ -160,36 +182,48 @@ function renderDetail(d) {
       <div class="tile"><div class="v">${issues}</div><div class="k">checks to look at</div></div>
     </div>
     <div id="proj"></div>
+    <div class="rangebar"><h2>Paid and forecast</h2>
+      <span class="lbl">Past</span>${seg("past", [[2, "2y"], [5, "5y"], ["all", "All"]])}
+      <span class="lbl">Future</span>${seg("future", [[1, "1y"], [2, "2y"]])}</div>
     <div class="mini" id="mini"><div class="tip" id="tip"></div></div>
     <div class="legend" style="margin-top:6px"><span><span class="dot" style="background:var(--series-1)"></span>regular / interim / final</span>
       <span><span class="dot" style="background:var(--series-2)"></span>special</span><span><span class="dot" style="background:var(--series-3)"></span>variable</span>
-      <span style="color:var(--critical)">✕ cancelled · ┆ suspended</span><span class="muted">plotted on pay date (record date if none)</span></div>`;
+      <span><span class="dot" style="background:transparent;border:2px solid var(--forecast)"></span>forecast (bars = range)</span>
+      <span style="color:var(--critical)">✕ cancelled · ┆ suspended</span>
+      <span class="muted">split-adjusted, on pay date (record date if none)</span></div>`;
 
-  // history, newest first, grouped by year
-  let year = null;
-  const windows = (c.windows || []).map((w) => [String(w[0]), String(w[1])]);
-  for (const e of evs) {
-    const when = e.pay_date || e.record_date || e.ex_date || e.first_seen;
-    const y = when.slice(0, 4);
-    if (y !== year) {
-      if (year && +year - +y > 1) {
-        for (let g = +year - 1; g > +y; g--) {
-          const scanned = windows.some(([a, b]) => a <= `${g}-12-31` && b >= `${g}-01-01`);
-          h += `<div class="yr">${g} <span class="muted" style="font-weight:400">· ${scanned ? "no dividend events found" : "not scanned"}</span></div>`;
-        }
-      }
-      year = y;
-      const tot = firm.filter((x) => (x.pay_date || x.record_date || x.first_seen).startsWith(y) && x.kind !== "special");
-      const ccy = tot[0]?.currency;
-      const sum = tot.filter((x) => x.currency === ccy).reduce((s, x) => s + x.amount, 0);
-      h += `<div class="yr">${y}${sum ? ` <span class="muted" style="font-weight:400">· regular total ${money(sum, ccy)}</span>` : ""}</div>`;
-    }
-    h += eventRow(e);
-  }
-  if (!evs.length) h += `<div class="empty">No dividend events extracted for this company yet.</div>`;
+  // past dividends: a compact table, newest first
+  const windows = (c.windows || []).map((w) => `${String(w[0]).slice(0, 4)}–${String(w[1]).slice(0, 4)}`).join(", ");
+  h += `<h2 style="margin-top:22px">Past dividends <span class="muted" style="font-weight:400;font-size:13px">· ${evs.length} found${windows ? ` in filings from ${windows}` : ""}</span></h2>`;
+  if (evs.length) {
+    h += `<div style="overflow-x:auto"><table class="hist ${evs.length > HIST_ROWS ? "clip" : ""}" id="hist"><thead><tr><th>Announced</th><th>Ex</th><th>Record</th><th>Paid</th>
+      <th class="num">Amount</th><th>Kind</th><th>Status</th><th>Source</th></tr></thead><tbody>${evs.map(histRow).join("")}</tbody></table></div>`;
+    if (evs.length > HIST_ROWS) h += `<button id="more" style="margin-top:8px">Show all ${evs.length}</button>`;
+  } else h += `<div class="empty">No dividend events extracted for this company yet.</div>`;
   h += FOOTER;
   $("#detail").innerHTML = h;
-  drawMini(d.events);
+
+  document.querySelectorAll(".seg button").forEach((b) => (b.onclick = () => {
+    const k = b.parentElement.dataset.k;
+    range[k] = b.dataset.v === "all" ? "all" : +b.dataset.v;
+    b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b));
+    drawMini();
+  }));
+  document.querySelectorAll("#hist button.lnk").forEach((b) => (b.onclick = () => {
+    const r = $(`#v${b.dataset.id}`);
+    r.hidden = !r.hidden;
+    b.setAttribute("aria-expanded", !r.hidden);
+  }));
+  if ($("#more")) $("#more").onclick = (ev) => {
+    const clipped = $("#hist").classList.toggle("clip");
+    ev.target.textContent = clipped ? `Show all ${evs.length}` : `Show latest ${HIST_ROWS}`;
+  };
+}
+
+// a segmented control: one button per choice, the current one pressed
+function seg(key, choices) {
+  return `<span class="seg" data-k="${key}" role="group" aria-label="${key} range">${choices.map(([v, label]) =>
+    `<button data-v="${v}" aria-pressed="${range[key] === v}">${label}</button>`).join("")}</span>`;
 }
 
 const MODEL_NAME = { no_change: "no change", seasonal_slot: "same slot last cycle", annual_raise: "annual raise", payout_ratio: "payout ratio x EPS", guidance: "company's own proposal" };
@@ -200,12 +234,23 @@ function srcLinks(srcs) {
     `<a href="/filing/${s.accession}${s.statement_id ? "#s" + s.statement_id : ""}">${esc(s.label)} ↗</a>`).join(" · ");
 }
 
+// The chosen projections still ahead of the day they were made. One dated earlier was projected from a
+// dividend so old that its "next" date had passed already: it is not shown as a next dividend.
+const upcoming = (p) => (p?.projections || []).filter((x) => x.chosen && x.anchor_date >= p.made_at);
+
 function renderProjections(p, d) {
   if (!p) { $("#proj").innerHTML = ""; return; }
   const c = d.company;
   let h = `<h2 style="margin-top:22px">Next dividends <span class="muted" style="font-weight:400;font-size:13px">· projected ${p.made_at ?? ""}</span></h2>`;
-  const rows_ = p.projections.filter((x) => x.chosen);
-  if (!rows_.length) {
+  const rows_ = upcoming(p), stale = p.projections.filter((x) => x.chosen).length - rows_.length;
+  if (!rows_.length && stale) {
+    // the model projects forward from the latest dividend it has; if that is years old, its "next" dates are history
+    const last = d.events.filter((e) => ["paid", "declared"].includes(e.status) && e.kind !== "policy")
+      .map((e) => e.pay_date || e.record_date || e.first_seen).sort().pop();
+    h += `<div class="card muted">No current projection. The latest dividend found in this company's filings is from
+      <b>${fmtD(last) ?? "—"}</b>, so every date the model projects from it is already in the past. Either recent filings no longer
+      state the dividend in a form fructus reads, or the dividend has stopped.</div>`;
+  } else if (!rows_.length) {
     h += `<div class="card muted">No projection: the extracted history doesn't include a full recent year of dividends, so the cadence can't be read from the data. (Counted as reduced coverage on the <a href="/forecasts">scoreboard</a>.)</div>`;
   } else {
     const tr = p.track_record;
@@ -245,92 +290,151 @@ function renderProjections(p, d) {
   $("#proj").innerHTML = h;
 }
 
-function eventRow(e) {
+// One past dividend as a table row, plus a hidden row under it with every filing that mentioned it.
+function histRow(e, i) {
+  const more = i >= HIST_ROWS ? "more" : "";
   const vs = e.versions;
+  const srcLink = (v, label) => `<a href="/filing/${v.accession}#s${v.statement_id}" title="${esc(v.form)} filed ${v.known_at}: open the document with this sentence highlighted">${label}</a>`;
   if (!vs.length) {   // should not happen (an event always has a reading in force); never let one row stop the page
-    return `<div class="ev"><span class="mk"></span><span class="amt">${money(e.amount, e.currency)}</span>
-      <span class="path muted">event #${e.id}: its source is being re-read</span><span class="src"></span></div>`;
+    return `<tr class="${more}"><td class="dt">${fmtD(e.first_seen) ?? "—"}</td><td colspan="7" class="muted">event #${e.id}: its source is being re-read</td></tr>`;
   }
   const first = vs[0], lastFirm = [...vs].reverse().find((v) => v.method !== "xbrl") || first;
-  const srcLink = (v, label) => `<a href="/filing/${v.accession}#s${v.statement_id}" title="${esc(v.form)} filed ${v.known_at}: open the document with this sentence highlighted">${label}</a>`;
+  const dt = (d, extra = "") => `<td class="dt">${d ? fmtD(d) + extra : "—"}</td>`;
+  const sources = `${srcLink(first, "source ↗")}${vs.length > 1 && lastFirm !== first ? ` · ${srcLink(lastFirm, "latest")}` : ""}
+    ${vs.length > 1 ? ` · <button class="lnk" data-id="${e.id}" aria-expanded="false" aria-controls="v${e.id}">${vs.length} filings ▾</button>` : ""}`;
+  let row;
   if (e.kind === "policy") {
-    return `<div class="ev"><span class="mk" style="background:var(--critical)"></span><span class="amt" style="color:var(--critical)">${esc(e.status)}</span>
-      <span class="path">dividend policy statement · announced <b>${fmtD(e.first_seen)}</b><div class="quote" style="margin-top:4px">${esc(first.quote.slice(0, 220))}</div></span>
-      <span class="src">${srcLink(first, "source ↗")}</span></div>`;
+    row = `<tr class="${more}">${dt(e.first_seen)}<td colspan="4" class="muted" style="white-space:normal">${esc(first.quote.slice(0, 140))}…</td>
+      <td>policy</td><td><span class="pill cancelled">${esc(e.status)}</span></td><td>${sources}</td></tr>`;
+  } else {
+    const xOnly = vs.every((v) => v.method === "xbrl");   // XBRL facts carry an amount but no dates
+    const adj = e.split_adj_amount != null && Math.abs(e.split_adj_amount - e.amount) > 1e-9
+      ? ` title="as filed; ${money(e.split_adj_amount, e.currency)} per share today (split-adjusted)"` : "";
+    row = `<tr class="${more}">${dt(e.first_seen)}${dt(e.ex_date, e.ex_date_derived ? `<span class="muted" title="derived from the market's settlement rule">*</span>` : "")}
+      ${dt(e.record_date)}${dt(e.pay_date)}
+      <td class="amt ${e.status === "cancelled" ? "cx" : ""}"${adj}>${money(e.amount, e.currency)}${adj ? "<sup>†</sup>" : ""}</td>
+      <td><span class="dot" style="background:${kindColor(e.kind)}"></span>${e.kind}</td>
+      <td><span class="pill ${e.status}">${e.status}</span>${xOnly ? ` <span class="muted" title="from the issuer's XBRL data: no dates">XBRL</span>` : ""}</td>
+      <td>${sources}</td></tr>`;
   }
-  const step = (label, d, extra = "") => d ? `<span>${label} <b>${fmtD(d)}</b>${extra}</span>` : "";
-  const path = [step("announced", e.first_seen), step("ex", e.ex_date, e.ex_date_derived ? `<span class="muted" title="derived from the market's settlement rule"> (derived)</span>` : ""),
-    step("record", e.record_date), step("paid", e.pay_date)].filter(Boolean).join(`<span class="arr">→</span>`);
-  const xOnly = vs.every((v) => v.method === "xbrl");
-  return `<div class="ev">
-    <span class="mk" style="background:${kindColor(e.kind)}"></span>
-    <span><span class="amt ${e.status === "cancelled" ? "cx" : ""}">${money(e.amount, e.currency)}</span><br>
-      <span class="muted" style="font-size:12px">${e.kind}</span></span>
-    <span class="path"><span class="pill ${e.status}">${e.status}</span> ${path}
-      ${xOnly ? `<span class="muted"> · dates unknown (from the issuer's XBRL data)</span>` : ""}</span>
-    <span class="src">${srcLink(first, "source ↗")}${vs.length > 1 && lastFirm !== first ? ` · ${srcLink(lastFirm, "latest")}` : ""}</span>
-    ${vs.length > 1 ? `<details><summary>${vs.length} filings mention this dividend</summary><div class="vl">${vs.map((v) => `
-      <div><span class="mono muted">${v.known_at}</span> · <b>${esc(v.change)}</b> · ${esc(v.form)}${v.method === "xbrl" ? " (XBRL)" : v.method === "llm" ? " (LLM, reviewed)" : ""}
+  if (vs.length > 1) {
+    row += `<tr class="vrow ${more}" id="v${e.id}" hidden><td colspan="8"><div class="vl" style="padding-left:12px;border-left:2px solid var(--border)">${vs.map((v) => `
+      <div style="margin:4px 0"><span class="mono muted">${v.known_at}</span> · <b>${esc(v.change)}</b> · ${esc(v.form)}${v.method === "xbrl" ? " (XBRL)" : v.method === "llm" ? " (LLM, reviewed)" : ""}
         · ${srcLink(v, "view source")} · <a href="${v.url}" target="_blank" rel="noopener">SEC ↗</a>
-        <div class="muted" style="font-size:12px">${esc((v.quote || "").slice(0, 180))}${(v.quote || "").length > 180 ? "…" : ""}</div></div>`).join("")}</div></details>` : ""}
-  </div>`;
+        <div class="muted" style="font-size:12px">${esc((v.quote || "").slice(0, 180))}${(v.quote || "").length > 180 ? "…" : ""}</div></div>`).join("")}</div></td></tr>`;
+  }
+  return row;
 }
 
-function drawMini(all) {
+// The chart: paid dividends and the live forecasts on one time axis, inside the chosen past/future window.
+// Amounts are split-adjusted, because forecasts are per share today: plotting a pre-split $0.73 next to a
+// $0.27 forecast would draw a cut that never happened.
+function drawMini() {
+  const all = cur.d.events, proj = upcoming(cur.p);
   const el = $("#mini"), tip = $("#tip");
-  const W = el.clientWidth, H = 170, P = { l: 52, r: 14, t: 12, b: 24 };
+  const W = el.clientWidth, H = 190, P = { l: 52, r: 14, t: 18, b: 24 };
+  const DAY = 864e5, YEAR = 365.25 * DAY, now = Date.now();
+  const t = (d) => new Date(d).getTime();
+  const when = (e) => e.pay_date || e.record_date;
+  const amt = (e) => e.split_adj_amount ?? e.amount;
   const counts = {};
   all.forEach((e) => e.currency && (counts[e.currency] = (counts[e.currency] || 0) + 1));
   const ccy = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
-  const pts = all.filter((e) => e.amount != null && e.currency === ccy && (e.pay_date || e.record_date));
-  const pol = all.filter((e) => e.kind === "policy");
-  if (!pts.length && !pol.length) { el.innerHTML = `<div class="muted" style="padding:16px">No dated dividends to plot.</div>`; return; }
-  const dates = [...pts.map((e) => e.pay_date || e.record_date), ...pol.map((e) => e.first_seen)].sort();
-  const x0 = new Date(dates[0]).getTime() - 30 * 864e5, x1 = Math.max(new Date(dates[dates.length - 1]).getTime(), Date.now()) + 30 * 864e5;
-  const X = (d) => P.l + ((new Date(d).getTime() - x0) / (x1 - x0)) * (W - P.l - P.r);
-  // scale to regular dividends; pin big specials to the top
-  const reg = pts.filter((e) => e.kind !== "special").map((e) => e.amount);
-  const top = Math.max(...(reg.length ? reg : pts.map((e) => e.amount)), 0.01);
+
+  const lo = range.past === "all" ? -Infinity : now - range.past * YEAR, hi = now + range.future * YEAR;
+  const pts = all.filter((e) => e.amount != null && e.currency === ccy && when(e) && t(when(e)) >= lo && t(when(e)) <= hi);
+  const pol = all.filter((e) => e.kind === "policy" && t(e.first_seen) >= lo);
+  const fc = proj.filter((x) => x.currency === ccy && x.amount != null && t(x.anchor_date) >= lo && t(x.anchor_date) <= hi)
+    .sort((a, b) => a.anchor_date.localeCompare(b.anchor_date));
+  if (!pts.length && !pol.length && !fc.length) { el.innerHTML = `<div class="muted" style="padding:16px">No dividends or forecasts in this window${range.past === "all" ? "" : `: choose Past “All” to see older history`}.</div>`; el.appendChild(tip); return; }
+
+  // start at the window's edge, or at the first dividend if the filings read don't go back that far
+  const first = Math.min(...pts.map((e) => t(when(e))), ...pol.map((e) => t(e.first_seen)), now);
+  const x0 = Math.max(lo, first - 30 * DAY), x1 = hi;
+  const X = (ms) => P.l + ((ms - x0) / (x1 - x0)) * (W - P.l - P.r);
+  // scale to regular dividends and the forecast ranges; pin big specials to the top
+  const reg = pts.filter((e) => e.kind !== "special").map(amt).concat(fc.map((x) => x.amount_hi ?? x.amount));
+  const top = Math.max(...(reg.length ? reg : pts.map(amt)), 0.01);
   const raw = top / 3, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map((k) => k * mag).find((v) => v >= raw);
   const ymax = Math.ceil((top * 1.08) / step) * step;
   const Y = (v) => H - P.b - (Math.min(v, ymax) / ymax) * (H - P.t - P.b);
-  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" width="100%" role="img" aria-label="Dividend amounts over time">`;
+
+  let s = `<svg viewBox="0 0 ${W} ${H}" height="${H}" width="100%" role="img" aria-label="Dividends paid and forecast over time">`;
   for (let v = 0; v <= ymax + 1e-9; v += step) s += `<line x1="${P.l}" x2="${W - P.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--grid)"/><text x="${P.l - 6}" y="${Y(v) + 4}" text-anchor="end">${money(v, ccy)}</text>`;
   const y0 = new Date(x0).getUTCFullYear(), y1 = new Date(x1).getUTCFullYear();
   const every = Math.ceil((y1 - y0 + 1) / Math.max(2, Math.floor(W / 90)));
-  for (let y = y0; y <= y1; y++) { const xx = X(`${y}-01-01`); if (xx > P.l && xx < W - P.r && (y - y0) % every === 0) s += `<text x="${xx}" y="${H - 6}" text-anchor="middle">${y}</text>`; }
-  pol.forEach((e) => (s += `<line x1="${X(e.first_seen)}" x2="${X(e.first_seen)}" y1="${P.t}" y2="${H - P.b}" stroke="var(--critical)" stroke-dasharray="4 3" stroke-width="1.5"/>`));
+  for (let y = y0; y <= y1; y++) { const xx = X(t(`${y}-01-01`)); if (xx > P.l && xx < W - P.r && (y - y0) % every === 0) s += `<text x="${xx}" y="${H - 6}" text-anchor="middle">${y}</text>`; }
+  // today divides what was paid from what is forecast
+  s += `<line x1="${X(now)}" x2="${X(now)}" y1="${P.t - 4}" y2="${H - P.b}" stroke="var(--text-muted)" stroke-dasharray="2 3"/>
+    <text x="${X(now)}" y="${P.t - 7}" text-anchor="middle" style="font-size:10.5px">today</text>`;
+  pol.forEach((e) => (s += `<line x1="${X(t(e.first_seen))}" x2="${X(t(e.first_seen))}" y1="${P.t}" y2="${H - P.b}" stroke="var(--critical)" stroke-dasharray="4 3" stroke-width="1.5"/>`));
+
   // regular series as a step line
-  const regPts = pts.filter((e) => e.kind !== "special" && e.status !== "cancelled" && e.status !== "forecast").sort((a, b) => (a.pay_date || a.record_date).localeCompare(b.pay_date || b.record_date));
+  const regPts = pts.filter((e) => e.kind !== "special" && e.status !== "cancelled" && e.status !== "forecast").sort((a, b) => when(a).localeCompare(when(b)));
   if (regPts.length > 1) {
     let dpath = "";
     // break the line over long gaps: a flat line through unscanned years would claim the dividend didn't change
     regPts.forEach((e, i) => {
-      const d = e.pay_date || e.record_date, xx = X(d), yy = Y(e.amount);
-      const gap = i ? (new Date(d) - new Date(regPts[i - 1].pay_date || regPts[i - 1].record_date)) / 864e5 : 0;
+      const xx = X(t(when(e))), yy = Y(amt(e));
+      const gap = i ? (t(when(e)) - t(when(regPts[i - 1]))) / DAY : 0;
       dpath += !i || gap > 400 ? ` M${xx} ${yy}` : ` H${xx} V${yy}`;
     });
     s += `<path d="${dpath}" fill="none" stroke="var(--series-1)" stroke-width="2" opacity=".55"/>`;
   }
+  // forecasts: a dashed step line on from the last paid regular dividend, then a range cross and a hollow marker each
+  const fcReg = fc.filter((x) => x.cls !== "variable");
+  if (fcReg.length) {
+    const last = regPts[regPts.length - 1];
+    let dpath = last ? `M${X(t(when(last)))} ${Y(amt(last))}` : `M${X(t(fcReg[0].anchor_date))} ${Y(fcReg[0].amount)}`;
+    fcReg.forEach((x) => (dpath += ` H${X(t(x.anchor_date))} V${Y(x.amount)}`));
+    s += `<path d="${dpath}" fill="none" stroke="var(--forecast)" stroke-width="2" stroke-dasharray="5 4" opacity=".75"/>`;
+  }
+  fc.forEach((x, i) => {
+    const xx = X(t(x.anchor_date)), yy = Y(x.amount);
+    s += `<g class="h" data-f="${i}">
+      <line x1="${xx}" x2="${xx}" y1="${Y(x.amount_lo ?? x.amount)}" y2="${Y(x.amount_hi ?? x.amount)}" stroke="var(--forecast)" stroke-width="1.5" opacity=".6"/>
+      <line x1="${X(t(x.anchor_lo ?? x.anchor_date))}" x2="${X(t(x.anchor_hi ?? x.anchor_date))}" y1="${yy}" y2="${yy}" stroke="var(--forecast)" stroke-width="1.5" opacity=".6"/>
+      <circle cx="${xx}" cy="${yy}" r="4.5" fill="var(--surface-1)" stroke="var(--forecast)" stroke-width="2"/>
+      <circle cx="${xx}" cy="${yy}" r="10" fill="transparent"/></g>`;
+  });
+  // the model looks a fixed number of dividends ahead; say so rather than leave the rest of the window looking empty
+  const lastFc = proj.length ? Math.max(...proj.map((x) => t(x.anchor_hi ?? x.anchor_date))) : null;
+  if (lastFc && lastFc < hi - 60 * DAY && X(hi) - X(Math.max(lastFc, now)) > 130) {
+    const mid = (X(Math.max(lastFc, now)) + X(hi)) / 2;
+    s += `<text x="${mid}" y="${P.t + 14}" text-anchor="middle" style="font-size:10.5px;fill:var(--text-muted)">forecasts go ${Math.max(...proj.map((x) => x.horizon))} dividends ahead</text>`;
+  }
+
   pts.forEach((e) => {
-    const xx = X(e.pay_date || e.record_date), yy = Y(e.amount), col = kindColor(e.kind);
+    const xx = X(t(when(e))), yy = Y(amt(e)), col = kindColor(e.kind);
     if (e.status === "cancelled") s += `<g class="h" data-id="${e.id}"><path d="M${xx - 5} ${yy - 5} L${xx + 5} ${yy + 5} M${xx + 5} ${yy - 5} L${xx - 5} ${yy + 5}" stroke="var(--critical)" stroke-width="2.5"/><circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
-    else s += `<g class="h" data-id="${e.id}"><circle cx="${xx}" cy="${yy}" r="4.5" fill="${["forecast", "proposed"].includes(e.status) ? "var(--surface-1)" : col}" stroke="${["forecast", "proposed"].includes(e.status) ? col : "var(--surface-1)"}" stroke-width="2"/>${e.amount > ymax ? `<path d="M${xx} ${yy - 12} l-4 6 h8 z" fill="${col}"/>` : ""}<circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
+    else s += `<g class="h" data-id="${e.id}"><circle cx="${xx}" cy="${yy}" r="4.5" fill="${["forecast", "proposed"].includes(e.status) ? "var(--surface-1)" : col}" stroke="${["forecast", "proposed"].includes(e.status) ? col : "var(--surface-1)"}" stroke-width="2"/>${amt(e) > ymax ? `<path d="M${xx} ${yy - 12} l-4 6 h8 z" fill="${col}"/>` : ""}<circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
   });
   s += `</svg>`;
   el.innerHTML = s;
   el.appendChild(tip);
+
+  const show = (ev, html) => {
+    const r = el.getBoundingClientRect();
+    tip.style.display = "block";
+    tip.style.left = Math.min(ev.clientX - r.left + 12, r.width - 260) + "px";
+    tip.style.top = ev.clientY - r.top + 12 + "px";
+    tip.innerHTML = html;
+  };
   el.querySelectorAll(".h").forEach((g) => {
-    const e = all.find((x) => x.id === +g.dataset.id);
     g.style.cursor = "pointer";
-    g.onmousemove = (ev) => {
-      const r = el.getBoundingClientRect();
-      tip.style.display = "block";
-      tip.style.left = Math.min(ev.clientX - r.left + 12, r.width - 260) + "px";
-      tip.style.top = ev.clientY - r.top + 12 + "px";
-      tip.innerHTML = `<b>${e.kind} ${money(e.amount, e.currency)}</b> <span class="pill ${e.status}">${e.status}</span><br>paid ${e.pay_date ?? "—"} · record ${e.record_date ?? "—"}<br><span class="muted">click to open its source</span>`;
-    };
     g.onmouseleave = () => (tip.style.display = "none");
+    if (g.dataset.f != null) {
+      const x = fc[+g.dataset.f];
+      g.onmousemove = (ev) => show(ev, `<b>forecast ${money(x.amount, x.currency)}</b> <span class="pill forecast">${x.horizon} ahead</span>
+        <br>range ${money(x.amount_lo, x.currency)} – ${money(x.amount_hi, x.currency)}
+        <br>${x.anchor_type === "pay" ? "paid" : "record"} ~${fmtD(x.anchor_date)} (${fmtD(x.anchor_lo)} – ${fmtD(x.anchor_hi)})
+        <br><span class="muted">model: ${MODEL_NAME[x.model] || x.model}</span>`);
+      return;
+    }
+    const e = all.find((y) => y.id === +g.dataset.id);
+    const adj = amt(e) !== e.amount ? `<br><span class="muted">${money(e.amount, e.currency)} as filed, before the split</span>` : "";
+    g.onmousemove = (ev) => show(ev, `<b>${e.kind} ${money(amt(e), e.currency)}</b> <span class="pill ${e.status}">${e.status}</span>${adj}
+      <br>paid ${e.pay_date ?? "—"} · record ${e.record_date ?? "—"}<br><span class="muted">click to open its source</span>`);
     if (e.versions.length) g.onclick = () => (location.href = `/filing/${e.versions[0].accession}#s${e.versions[0].statement_id}`);
   });
 }

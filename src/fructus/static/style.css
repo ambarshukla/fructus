@@ -12,6 +12,7 @@
   --series-1: #2a78d6;   /* regular / interim / final */
   --series-2: #eb6834;   /* special */
   --series-3: #1baf7a;   /* variable */
+  --forecast: #c2378a;   /* projected dividends: same step in dark mode (checked against both surfaces) */
   --critical: #c62828;
   --warning: #b26a00;
   --good: #2e7d32;

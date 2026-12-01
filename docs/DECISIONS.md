@@ -228,3 +228,22 @@ in stock, and share cancellations listed beside dividends ("share cancellation a
 "cancellation of acquired stocks", "shares held in treasury"). Rehearsed on a copy of production:
 1,601 filings re-read; event #312 (a $1,000 GE Series D redemption price, from a 2019 10-Q) withdrawn;
 open match reviews 29 → 14, every share-cancellation false positive gone.
+
+## D-024 The explorer chart: forecasts beside history, and no stale "next" dividends
+The explorer's chart shows the live forecasts next to the paid history on one time axis, in their own
+colour (magenta, checked for colour-blind separation against the three dividend-kind colours in light
+and dark mode) and with hollow markers and a dashed line, so colour is never the only cue. Each
+forecast carries a cross: the vertical bar is the amount range, the horizontal bar the date window.
+A Past (2y / 5y / All) and Future (1y / 2y) picker sets the window; the default is 5 years back, 2 ahead.
+- **Split-adjusted amounts on the chart.** Forecasts are per share today, so history is plotted on the
+  same basis; otherwise a pre-split $0.73 next to a $0.27 forecast draws a cut that never happened.
+  The table keeps the amount as filed, with the adjusted figure on hover.
+- **The model looks 4 dividends ahead** (about a year for a quarterly payer), so the chart says so
+  where the window runs past the last forecast, rather than leave the second year looking empty.
+- **A projection dated before the day it was made is not shown as a next dividend.** The model projects
+  from the latest dividend it has; when the filings stop yielding dividends (two UK issuers after 2021)
+  or the dividend has stopped (a suspension), those dates are already history. The page says there is
+  no current projection and gives the date of the latest dividend found. The rows stay in the database
+  and in the scoreboard; fixing it at the source (not projecting from a stale base) is a model change.
+Past dividends became a compact table (latest 8, "show all"), one row per dividend, with the
+filing-by-filing history opening under the row.
