@@ -41,6 +41,10 @@ def test_a_reading_is_written_once_and_a_new_version_supersedes(con, world):
     assert write_statements(con, extractor="rules@a", **args) == 0          # same version: nothing added
     assert write_statements(con, extractor="rules@b", **args) == 1          # new version: added beside it
     con.commit()
+    # both readings are in force until the matcher runs; then the older one is superseded, in its transaction
+    assert rows(con, "SELECT count(*) AS n FROM statements WHERE accession=%s AND superseded_at IS NULL AND extractor LIKE 'rules@%%'",
+                (acc,))[0]["n"] == 2
+    match_issuer(con, iss, None, log=lambda *a: None)
     got = rows(con, "SELECT extractor, superseded_at IS NOT NULL AS superseded FROM statements WHERE accession=%s AND extractor LIKE 'rules@%%'"
                " ORDER BY extractor", (acc,))
     assert [(g["extractor"], g["superseded"]) for g in got] == [("rules@a", True), ("rules@b", False)]

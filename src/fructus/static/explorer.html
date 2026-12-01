@@ -15,8 +15,17 @@
   .side input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
   .side .count { font-size: 12px; color: var(--text-muted); margin-top: 6px; }
   .list { overflow-y: auto; flex: 1; padding: 4px 0 20px; }
-  .grp > summary { list-style: none; cursor: pointer; padding: 8px 12px 4px; font-size: 12px; font-weight: 650;
-    color: var(--text-secondary); text-transform: uppercase; letter-spacing: .04em; display: flex; justify-content: space-between; }
+  /* country headings: a shaded band in the accent colour, pinned while its companies scroll past */
+  .grp > summary { list-style: none; cursor: pointer; padding: 7px 12px; font-size: 12px; font-weight: 700;
+    color: var(--accent); background: var(--surface-2); border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+    text-transform: uppercase; letter-spacing: .05em; display: flex; justify-content: space-between; align-items: center;
+    position: sticky; top: 0; z-index: 1; }
+  .grp + .grp > summary { margin-top: 6px; }
+  .grp > summary .n { font-weight: 500; color: var(--text-muted); text-transform: none; letter-spacing: 0; }
+  .list-head { display: flex; gap: 8px; padding: 6px 12px 5px 26px; font-size: 10.5px; color: var(--text-muted);
+    text-transform: uppercase; letter-spacing: .05em; border-bottom: 1px solid var(--border); }
+  .list-head .tk { min-width: 46px; } .list-head .nm { flex: 1; }
+  .legend-line { font-size: 11px; color: var(--text-muted); margin-top: 4px; }
   .grp > summary::-webkit-details-marker { display: none; }
   .grp > summary::before { content: "▾"; margin-right: 6px; color: var(--text-muted); }
   .grp:not([open]) > summary::before { content: "▸"; }
@@ -68,6 +77,7 @@
     <div class="search">
       <input id="q" type="search" placeholder="Search ticker, company or country…" autocomplete="off" aria-label="Search companies">
       <div class="count" id="count"></div>
+      <div class="legend-line"><span style="color:var(--critical)">✕</span> has a cancelled dividend · number = dividends found in its filings</div>
     </div>
     <nav class="list" id="list" aria-label="Companies by country"></nav>
   </aside>
@@ -103,13 +113,16 @@ function renderList() {
   $("#count").textContent = q ? `${shown.length} of ${companies.length} companies` : `${companies.length} companies · ${Object.keys(FLAG).length} countries`;
   const groups = {};
   shown.forEach((c) => (groups[c.market] ??= []).push(c));
-  $("#list").innerHTML = Object.keys(FLAG).filter((m) => groups[m]).map((m) => `
-    <details class="grp" open><summary><span>${FLAG[m]} ${MARKET_NAME[m]}</span><span>${groups[m].length}</span></summary>
+  const head = `<div class="list-head"><span class="tk">Ticker</span><span class="nm">Company</span>
+    <span title="dividends found in this company's filings">Dividends</span></div>`;
+  $("#list").innerHTML = head + Object.keys(FLAG).filter((m) => groups[m]).map((m) => `
+    <details class="grp" open><summary><span>${FLAG[m]} ${MARKET_NAME[m]}</span>
+      <span class="n">${groups[m].length} ${groups[m].length === 1 ? "company" : "companies"}</span></summary>
       ${groups[m].sort((a, b) => a.name.localeCompare(b.name)).map((c) => `
         <a class="co-row ${c.ticker === current ? "on" : ""}" data-t="${c.ticker}" href="/?c=${c.ticker}">
           <span class="tk">${c.ticker}</span><span class="nm">${esc(c.name)}</span>
           ${c.cancelled ? `<span class="fl" title="${c.cancelled} cancelled">✕</span>` : ""}
-          <span class="ct" title="dividend events">${c.events ?? 0}</span></a>`).join("")}
+          <span class="ct" title="${c.events ?? 0} dividends found in ${esc(c.name)}'s filings">${c.events ?? 0}</span></a>`).join("")}
     </details>`).join("") || `<div class="empty" style="padding:30px 12px">No company matches “${esc(q)}”.</div>`;
   document.querySelectorAll(".co-row").forEach((a) => (a.onclick = (e) => { e.preventDefault(); select(a.dataset.t); }));
 }
@@ -234,6 +247,10 @@ function renderProjections(p, d) {
 
 function eventRow(e) {
   const vs = e.versions;
+  if (!vs.length) {   // should not happen (an event always has a reading in force); never let one row stop the page
+    return `<div class="ev"><span class="mk"></span><span class="amt">${money(e.amount, e.currency)}</span>
+      <span class="path muted">event #${e.id}: its source is being re-read</span><span class="src"></span></div>`;
+  }
   const first = vs[0], lastFirm = [...vs].reverse().find((v) => v.method !== "xbrl") || first;
   const srcLink = (v, label) => `<a href="/filing/${v.accession}#s${v.statement_id}" title="${esc(v.form)} filed ${v.known_at}: open the document with this sentence highlighted">${label}</a>`;
   if (e.kind === "policy") {
@@ -314,7 +331,7 @@ function drawMini(all) {
       tip.innerHTML = `<b>${e.kind} ${money(e.amount, e.currency)}</b> <span class="pill ${e.status}">${e.status}</span><br>paid ${e.pay_date ?? "—"} · record ${e.record_date ?? "—"}<br><span class="muted">click to open its source</span>`;
     };
     g.onmouseleave = () => (tip.style.display = "none");
-    g.onclick = () => (location.href = `/filing/${e.versions[0].accession}#s${e.versions[0].statement_id}`);
+    if (e.versions.length) g.onclick = () => (location.href = `/filing/${e.versions[0].accession}#s${e.versions[0].statement_id}`);
   });
 }
 </script>
