@@ -584,7 +584,22 @@ ELIGIBLE = """
     ORDER BY s.known_at, CASE s.method WHEN 'xbrl' THEN 1 ELSE 0 END, s.accession, s.ordinal"""
 
 
+def supersede_older_readings(con, issuer_id: int) -> int:
+    """Mark superseded every reading of a filing for which the same extractor family (rules@, llm@) has
+    since made a newer reading. Runs at the start of the company's matching transaction, so the old
+    readings stop counting in the same commit that carries the new ones across (D-023)."""
+    return con.execute("""
+        UPDATE statements s SET superseded_at = now()
+        WHERE s.issuer_id = %s AND s.superseded_at IS NULL AND s.accession IS NOT NULL
+          AND EXISTS (SELECT 1 FROM extractions mine JOIN extractions newer
+                        ON newer.accession = mine.accession AND newer.extractor <> mine.extractor
+                       AND split_part(newer.extractor, '@', 1) = split_part(mine.extractor, '@', 1)
+                       AND newer.extracted_at > mine.extracted_at
+                      WHERE mine.accession = s.accession AND mine.extractor = s.extractor)""", (issuer_id,)).rowcount
+
+
 def match_issuer(con, issuer: dict, run_id: int | None, log=print) -> dict:
+    supersede_older_readings(con, issuer["issuer_id"])   # same transaction as everything below: one commit
     iss = Issuer(con, issuer, run_id)
     n_dec = apply_decisions(con, iss, log)
     tally: dict[str, int] = {}

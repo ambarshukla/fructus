@@ -219,6 +219,10 @@ An event's state is folded only from readings **in force** (not superseded, not 
 left with none is **withdrawn**: kept with its id and history, hidden from pages and forecasts.
 Suspensions whose readings are all superseded are withdrawn the same way, and open review items
 about superseded readings are retired. Nothing is deleted.
+**Atomic per company:** the old readings are marked superseded by the matcher, at the start of each
+company's matching transaction, not by `reextract`. Found on the live site: in the minutes between
+`reextract` and `match`, events showed with no reading in force and the explorer stopped on
+"Loading AAPL…". Now a company is seen either fully before or fully after its re-read.
 First use (1 Dec 2026): the rules learned to ignore preferred-stock redemption terms, spin-offs paid
 in stock, and share cancellations listed beside dividends ("share cancellation and dividends",
 "cancellation of acquired stocks", "shares held in treasury"). Rehearsed on a copy of production:

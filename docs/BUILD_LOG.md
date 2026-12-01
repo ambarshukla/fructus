@@ -101,3 +101,6 @@
   what happens to an event when a new rule version stops producing its reading (D-023). Built that,
   fixed the rules, and rehearsed on a copy of production before running it there.
 - Added a read-only `fructus_reader` role for browsing the production data from the laptop.
+- Explorer: country headings stand out (shaded, pinned while scrolling), a Ticker / Company / Dividends
+  header names the count column, and a legend explains the ✕.
+- Re-reads made atomic per company (D-023): seen live as the explorer stuck on "Loading AAPL…" mid-run.

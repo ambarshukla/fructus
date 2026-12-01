@@ -4,8 +4,8 @@ Append-only. A filing already in the database is never fetched or written again:
 immutable once accepted, and the archive keeps the bytes we read (archive.py re-verifies them).
 
 Statements are keyed by (accession, extractor, ordinal). `reextract` runs the CURRENT rule version over
-filings it has not read yet; the statements an older version produced stay, marked superseded, so what
-was believed before a rule change remains on record and the matcher can carry links across.
+filings it has not read yet; the statements an older version produced stay. The next `match` marks them
+superseded and carries their links across, company by company, each in one transaction.
 
 Raw text is cached by sec.py; nothing here needs the network except `ingest`.
 """
@@ -67,8 +67,8 @@ def context_of(text: str, quote: str | None) -> str | None:
 def write_statements(con, *, accession: str, issuer_id: int, known_at, method: str, extractor: str,
                      items: list[dict], text: str, run_id: int | None, grounded: list[bool | None] | None = None) -> int:
     """Insert one reading of a filing by one extractor. Returns the number of NEW rows (0 if this
-    extractor already read the filing). Older readings by other versions of the same method are marked
-    superseded."""
+    extractor already read the filing). Older readings stay in force until the matcher supersedes them
+    (matcher.supersede_older_readings)."""
     done = con.execute("INSERT INTO extractions (accession, extractor, n_statements, run_id) VALUES (%s,%s,%s,%s) "
                        "ON CONFLICT DO NOTHING", (accession, extractor, len(items), run_id)).rowcount
     if not done:
@@ -83,8 +83,8 @@ def write_statements(con, *, accession: str, issuer_id: int, known_at, method: s
              money(d.get("amount")), d.get("currency"), d.get("unit"), d.get("ex_date"), d.get("record_date"),
              d.get("pay_date"), d.get("quote"), context_of(text, d.get("quote")),
              grounded[i - 1] if grounded else True))
-    con.execute("""UPDATE statements SET superseded_at = now()
-                   WHERE accession=%s AND method=%s AND extractor<>%s AND superseded_at IS NULL""", (accession, method, extractor))
+    # The older reading of this filing is NOT marked superseded here: the matcher does that, per company, in
+    # the same transaction as carrying the new reading across, so the site never sees a half re-read company.
     return len(items)
 
 
