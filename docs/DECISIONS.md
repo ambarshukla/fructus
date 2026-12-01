@@ -234,7 +234,8 @@ The explorer's chart shows the live forecasts next to the paid history on one ti
 colour (magenta, checked for colour-blind separation against the three dividend-kind colours in light
 and dark mode) and with hollow markers and a dashed line, so colour is never the only cue. Each
 forecast carries a cross: the vertical bar is the amount range, the horizontal bar the date window.
-A Past (2y / 5y / All) and Future (1y / 2y) picker sets the window; the default is 5 years back, 2 ahead.
+A Past (2y / 5y / All) and Future (1y / 2y) picker sets the window; the default is 5 years back, 1 ahead: 4 forecasts reach about a year
+for a quarterly payer, and semi-annual and annual payers show their later forecasts under 2y.
 - **Split-adjusted amounts on the chart.** Forecasts are per share today, so history is plotted on the
   same basis; otherwise a pre-split $0.73 next to a $0.27 forecast draws a cut that never happened.
   The table keeps the amount as filed, with the adjusted figure on hover.

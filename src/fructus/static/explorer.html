@@ -104,7 +104,7 @@ $("#nav").innerHTML = nav("/");
 const FLAG = Object.fromEntries(["US", "UK", "DE", "FR", "JP", "KR"].map((k) => [k, `<span class="cc">${k}</span>`]));
 let companies = [], current = null;
 // the chart's time window, kept while you move between companies; cur holds the loaded company + projections
-let range = { past: 5, future: 2 }, cur = { d: null, p: null };
+let range = { past: 5, future: 1 }, cur = { d: null, p: null };
 const HIST_ROWS = 8;   // past dividends shown before "show all"
 
 api("/api/companies").then((cos) => {
@@ -341,7 +341,8 @@ function drawMini() {
   all.forEach((e) => e.currency && (counts[e.currency] = (counts[e.currency] || 0) + 1));
   const ccy = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
 
-  const lo = range.past === "all" ? -Infinity : now - range.past * YEAR, hi = now + range.future * YEAR;
+  // a little room past the year mark, so the last forecast isn't drawn on the edge (or dropped by a few days)
+  const lo = range.past === "all" ? -Infinity : now - range.past * YEAR, hi = now + range.future * YEAR + 45 * DAY;
   const pts = all.filter((e) => e.amount != null && e.currency === ccy && when(e) && t(when(e)) >= lo && t(when(e)) <= hi);
   const pol = all.filter((e) => e.kind === "policy" && t(e.first_seen) >= lo);
   const fc = proj.filter((x) => x.currency === ccy && x.amount != null && t(x.anchor_date) >= lo && t(x.anchor_date) <= hi)
