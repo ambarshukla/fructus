@@ -37,7 +37,8 @@ as well as "what was paid?".
   (Ollama) gives a second opinion on the hard cases: non-US formats, cancellations, forecasts,
   several amounts in one sentence. The LLM must quote its source sentence, which is checked against
   the filing. Disagreements go to a **human review queue**, and nothing the LLM says reaches an event
-  unless a reviewer accepts it.
+  unless a reviewer accepts it. The same queue takes the matcher's doubtful cases: a statement that
+  could be one of several dividends, a revised amount, or a disagreement with a dividend already paid.
 - **Projected dividends, with reasons.** The next four dividends per company: date window and amount
   range, from several models (no change, same slot last cycle, annual raise, payout ratio x EPS, the
   company's own proposal). Each projection lists why, with links to the filings it rests on.
@@ -63,25 +64,35 @@ as well as "what was paid?".
 ## Architecture
 
 ```
-SEC EDGAR ──► ingest ──► raw zone (gzip text + SHA-256) ──► rules extractor ──► statements
- submissions,             data/raw/<cik>/                                          │
- full filings,                                         local LLM (hard cases) ─────┤
- XBRL facts                                            grounding + agreement       │
-                                                              │                    ▼
-                                                        review queue ──► resolve: events + versions
-                                                        (human decides)            │
-                                                                                   ▼
-                                                                checks · forecasts · FastAPI · pages
+SEC EDGAR ──► ingest ──► raw archive (byte-for-byte, SHA-256) ──► rule extractor ──┐
+OpenFIGI ──► reference: issuers (CIK), securities (FIGI), splits                    ├──► statements (written once)
+XBRL facts ──► per-quarter statements ──────────────────────────────────────────────┤        │
+local LLM (hard cases) ──► second reading, grounded ──► extraction review ──────────┘        ▼
+                                                              matcher: link to an event (permanent id),
+                                                              create one, or send to a person
+                                                                         │
+                                                  events + versions ◄────┘──► match review (human decides)
+                                                         │
+                                       checks · projections · risk (each run appended) ──► FastAPI ──► pages
 ```
 
+**Nothing is deleted and rebuilt.** The database is treated as a live production system: new
+information is added, or linked to the dividend it describes. An event keeps the id it was given
+when first seen; every filing that touches it is a version stamped with when it became public. A
+statement the matcher is not confident about goes to a person, with the candidate events beside it.
+See `docs/DECISIONS.md` D-017 to D-022.
+
 - `src/fructus/sec.py`: polite EDGAR client (identifies itself, stays under 10 requests/s, caches everything)
+- `src/fructus/reference.py`: issuers keyed on CIK, securities on FIGI (OpenFIGI), splits
+- `src/fructus/ingest.py`: new filings only; each extractor version's reading stored once
 - `src/fructus/rules.py`: sentence-level extractor: amounts in five currencies, date roles by keyword, kind and status
-- `src/fructus/llm.py`: Ollama second opinion, grounding check, rule/LLM comparison, review queue
-- `src/fructus/resolve.py`: statements → events + versions; ex-date derivation; split adjustment
-- `src/fructus/checks.py`, `forecast.py`, `xbrl.py`: quality checks, baselines, XBRL reconciliation
+- `src/fructus/llm.py`: Ollama second opinion, grounding check, rule/LLM comparison
+- `src/fructus/matcher.py`: incremental matching, the confidence rules, the closed-event rule, review decisions
+- `src/fructus/checks.py`, `xbrl.py`, `predict.py`: quality checks, XBRL facts, projections + backtest + risk
 - `src/fructus/app.py`: FastAPI JSON API (OpenAPI docs at `/docs`) and plain HTML/JS pages
+- `src/fructus/migrations/`: the schema, as numbered SQL migrations applied once
 - `config/companies.yaml`, `config/markets.yaml`: what to scan, and each market's processing rules
-- Storage: SQLite (WAL), so the API can read while the pipeline writes
+- `deploy/`: how it runs in production (one Postgres database, the pipeline writing through a tunnel)
 
 ## Running locally
 
@@ -89,16 +100,24 @@ SEC EDGAR ──► ingest ──► raw zone (gzip text + SHA-256) ──► ru
 python -m venv .venv
 .venv/Scripts/python.exe -m pip install -e ".[dev]"
 cp .env.example .env              # put your contact address in SEC_USER_AGENT
+docker run -d --name fructus-postgres -e POSTGRES_USER=fructus -e POSTGRES_PASSWORD=fructus_local \
+  -e POSTGRES_DB=fructus -p 127.0.0.1:5436:5432 -v fructus_pgdata:/var/lib/postgresql/data postgres:16
 
-# pipeline
-.venv/Scripts/python.exe -m fructus.pipeline ingest      # fetch + rule extraction (network, ~15 min first time)
-.venv/Scripts/python.exe -m fructus.pipeline xbrl        # issuers' XBRL per-share dividends (US)
-.venv/Scripts/python.exe -m fructus.pipeline llm --budget 20   # optional: needs Ollama running
-.venv/Scripts/python.exe -m fructus.pipeline resolve     # events, checks, forecasts
-.venv/Scripts/python.exe -m fructus.pipeline archive     # backfill + verify raw submissions (new ingests archive automatically)
+# pipeline (each step only adds; any step is safe to repeat)
+P=".venv/Scripts/python.exe -m fructus.pipeline"
+$P reference     # companies.yaml -> issuers, securities (OpenFIGI), splits
+$P ingest        # new filings + rule extraction (network, ~15 min first time)
+$P xbrl          # issuers' XBRL per-share dividends (US)
+$P llm --budget 20 && $P compare   # optional: needs Ollama running
+$P match         # statements -> events; prints what was linked, created, sent to review
+$P checks
+$P predict       # projections, backtest, live ledger, risk scorecard
 
 # app
 .venv/Scripts/python.exe -m uvicorn fructus.app:app --app-dir src --port 8077
+
+# tests (need the Postgres above; they use a separate database, fructus_test)
+.venv/Scripts/python.exe -m pytest -q
 ```
 
 Then open http://localhost:8077.

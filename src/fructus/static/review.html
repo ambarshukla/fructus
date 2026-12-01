@@ -10,11 +10,15 @@
 <div id="nav"></div>
 <main>
   <h1>Review queue</h1>
-  <p class="sub">Filings where the rule-based extractor and the local LLM disagree, or where the LLM's quote can't be found
-    in the filing. Nothing the LLM extracts reaches a dividend event unless a reviewer accepts it here; the event history
-    is rebuilt as soon as you decide.</p>
+  <p class="sub">Two kinds of item. <b>Extraction</b>: the rule-based extractor and the local LLM read a filing differently,
+    or the LLM's quote can't be found in it; nothing the LLM extracts reaches a dividend event unless a reviewer accepts it.
+    <b>Match</b>: a statement could belong to an existing dividend but the matcher is not confident enough to link it
+    automatically (several candidates, a revised amount, or a conflict with a dividend already paid).
+    Decisions are appended, never overwritten: deciding again replaces the decision in force and both stay on record.
+    The company's events update as soon as you decide.</p>
   <div class="controls">
     <button data-s="open" class="primary">Open</button><button data-s="decided">Decided</button><button data-s="all">All</button>
+    &nbsp;<select id="kind"><option value="all">all kinds</option><option value="match">match</option><option value="extraction">extraction</option></select>
     <span class="muted" id="count"></span>
   </div>
   <div id="list"></div>
@@ -39,29 +43,62 @@ function stmt(s) {
     <a href="/filing/${s.accession}#s${s.id}" style="font-size:12px">see it in the filing →</a></div>`;
 }
 
+function ev(c) {
+  return `<div style="margin:6px 0;padding:6px 8px;border:1px solid var(--border);border-radius:6px">
+    <div><a href="/company/${c.ticker}"><b>event #${c.id}</b></a> · ${c.amount != null ? money(c.amount, c.currency) : "no amount"} · ${esc(c.kind)}
+      · <span class="pill ${c.status}">${esc(c.status)}</span> <span class="muted">score ${c.score ?? "—"} · ${esc(c.why || "")}</span></div>
+    <div class="mono muted">ex ${c.ex_date ?? "—"} · record ${c.record_date ?? "—"} · pay ${c.pay_date ?? "—"} · first seen ${c.first_seen}</div>
+    ${c.id && !c.decided ? `<button data-id="${c.review_id}" data-d="link" data-t="${c.id}">Same dividend: link to #${c.id}</button>` : ""}</div>`;
+}
+
+function decidedBadge(it) {
+  const label = it.decision === "link" ? `linked to #${it.target_event_id}` : it.decision.replace(/_/g, " ");
+  return `<span class="badge good">${label}</span> <span class="muted" style="font-size:12px">${(it.decided_at || "").slice(0, 16)}</span>
+    <button data-redo="${it.id}" style="font-size:12px">decide again</button>`;
+}
+
+function card(it) {
+  const head = `<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
+      <div><span class="badge">${it.kind}</span> <a class="mono" href="/company/${it.ticker}"><b>${it.ticker}</b></a>
+        ${it.accession ? `· ${it.filing_date} · ${esc(it.form)} ${esc(it.title || "")} · <a href="/filing/${it.accession}"><b>view source</b></a>
+        · <a href="${it.url}" target="_blank" rel="noopener">SEC ↗</a>` : ""}</div>
+      <div>${it.decision && !redo.has(it.id) ? decidedBadge(it) : it.kind === "extraction" ?
+        `<button data-id="${it.id}" data-d="accept_rule">Rules are right</button>
+         <button data-id="${it.id}" data-d="accept_llm">LLM is right</button>
+         <button data-id="${it.id}" data-d="reject_both">Both wrong</button>` :
+        `<button data-id="${it.id}" data-d="new_event">A new dividend</button>
+         <button data-id="${it.id}" data-d="ignore">Not a dividend fact: ignore</button>`}</div></div>
+    <div style="margin:6px 0;color:var(--warning)">⚠ ${esc(it.reason)}</div>`;
+  if (it.kind === "extraction") {
+    const rule = it.statements.filter((s) => s.method === "rule"), llm = it.statements.filter((s) => s.method === "llm");
+    return `<div class="card" style="margin-bottom:12px">${head}
+      <div class="stmt"><div><h3>Rules (${rule.length})</h3>${rule.map(stmt).join("") || '<span class="muted">nothing</span>'}</div>
+        <div><h3>LLM (${llm.length})</h3>${llm.map(stmt).join("") || '<span class="muted">nothing</span>'}</div></div></div>`;
+  }
+  const open = !it.decision || redo.has(it.id);
+  return `<div class="card" style="margin-bottom:12px">${head}
+    <div class="stmt"><div><h3>The statement</h3>${it.statements.map(stmt).join("")}</div>
+      <div><h3>Candidate events (${it.candidates.length})</h3>${it.candidates.map((c) => ev({ ...c, review_id: it.id, decided: !open })).join("")
+        || '<span class="muted">none: nothing unpaid was known at that date</span>'}</div></div></div>`;
+}
+
+const redo = new Set();
 function load() {
-  api(`/api/review?status=${mode}`).then((items) => {
+  api(`/api/review?status=${mode}&kind=${$("#kind").value}`).then((items) => {
     $("#count").textContent = `${items.length} item(s)`;
-    $("#list").innerHTML = items.map((it) => {
-      const rule = it.statements.filter((s) => s.method === "rule"), llm = it.statements.filter((s) => s.method === "llm");
-      return `<div class="card" style="margin-bottom:12px">
-        <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
-          <div><a class="mono" href="/company/${it.ticker}"><b>${it.ticker}</b></a> · ${it.filing_date} · ${esc(it.form)} ${esc(it.title || "")}
-            · <a href="/filing/${it.accession}"><b>view source</b></a> · <a href="${it.url}" target="_blank" rel="noopener">SEC ↗</a></div>
-          <div>${it.decision ? `<span class="badge good">${it.decision.replace("_", " ")}</span>` :
-            `<button data-id="${it.id}" data-d="accept_rule">Rules are right</button>
-             <button data-id="${it.id}" data-d="accept_llm">LLM is right</button>
-             <button data-id="${it.id}" data-d="reject_both">Both wrong</button>`}</div></div>
-        <div style="margin:6px 0;color:var(--warning)">⚠ ${esc(it.reason)}</div>
-        <div class="stmt"><div><h3>Rules (${rule.length})</h3>${rule.map(stmt).join("") || '<span class="muted">nothing</span>'}</div>
-          <div><h3>LLM (${llm.length})</h3>${llm.map(stmt).join("") || '<span class="muted">nothing</span>'}</div></div></div>`;
-    }).join("") || `<div class="card muted">Queue is empty. Run <span class="mono">python -m fructus.pipeline llm</span> to send hard cases to the local model.</div>`;
+    $("#list").innerHTML = items.map(card).join("") ||
+      `<div class="card muted">Nothing here. Run <span class="mono">python -m fructus.pipeline llm</span> to send hard cases to the local model.</div>`;
     document.querySelectorAll("button[data-d]").forEach((b) => (b.onclick = () => {
       b.disabled = true;
-      fetch(`/api/review/${b.dataset.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ decision: b.dataset.d }) }).then(load);
+      const body = { decision: b.dataset.d };
+      if (b.dataset.t) body.target_event_id = +b.dataset.t;
+      fetch(`/api/review/${b.dataset.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+        .then((r) => { redo.delete(+b.dataset.id); return r.ok ? load() : r.json().then((e) => alert(e.detail)); });
     }));
+    document.querySelectorAll("button[data-redo]").forEach((b) => (b.onclick = () => { redo.add(+b.dataset.redo); load(); }));
   });
 }
+$("#kind").onchange = load;
 load();
 </script>
 </body>

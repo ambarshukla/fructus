@@ -11,3 +11,9 @@ data/
 
 # local research material, never committed
 random_research/
+
+# production credentials and dumps (never committed)
+.env.production
+deploy/.env
+*.dump
+.ruff_cache/

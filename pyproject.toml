@@ -12,10 +12,11 @@ dependencies = [
     "uvicorn==0.54.0",
     "httpx==0.28.1",
     "pyyaml==6.0.3",
+    "psycopg[binary]==3.3.9",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest==9.1.1"]
+dev = ["pytest==9.1.1", "ruff==0.14.8"]
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -25,8 +26,15 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-fructus = ["static/*"]
+fructus = ["static/*", "migrations/*.sql"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient`:DeprecationWarning"]
+
+[tool.ruff]
+line-length = 150
+
+[tool.ruff.lint]
+ignore = ["E741"]   # `l` for "LLM statement" next to `r` for "rule statement" reads fine here

@@ -1,0 +1,24 @@
+# The web app on the host. The database is the host's existing Postgres container (reached on the
+# reverse proxy's Docker network); the proxy routes the public hostname here. Values come from
+# deploy/.env, which compose reads for substitution only: the container receives just the two below.
+name: fructus
+
+services:
+  web:
+    build:
+      context: ..
+      args:
+        CODE_VERSION: ${CODE_VERSION:-unknown}
+    image: fructus-web:latest
+    container_name: fructus-web
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://fructus_web:${WEB_PASSWORD}@${PG_HOST:?set PG_HOST (the Postgres container name) in deploy/.env}:5432/fructus
+      SEC_USER_AGENT: ${SEC_USER_AGENT:?set SEC_USER_AGENT in deploy/.env}
+    mem_limit: 300m
+    networks: [proxy]
+
+networks:
+  proxy:
+    external: true
+    name: ${PROXY_NETWORK:?set PROXY_NETWORK (the reverse proxy Docker network) in deploy/.env}

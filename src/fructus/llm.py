@@ -18,13 +18,16 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime, timezone
+from datetime import datetime
 
 import httpx
 
 from . import sec
-from .db import connect, rows
+from .db import Run, connect, rows
+from .ingest import write_statements
 from .settings import OLLAMA_MODEL, OLLAMA_URL
+
+EXTRACTOR = "llm@" + OLLAMA_MODEL
 
 PROMPT = """You extract dividend facts from a company filing. Return JSON only:
 {"dividends": [{"kind": "regular|special|variable|interim|final|unknown",
@@ -91,23 +94,29 @@ def _num(x):
         return None
 
 
+def _ccy(x):
+    x = str(x or "").strip().upper()
+    return x if re.fullmatch(r"[A-Z]{3}", x) else None
+
+
 def _date(x):
     return x if isinstance(x, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", x) else None
 
 
 def candidates(con, tickers=None, budget=30) -> list[dict]:
-    done = {r["accession"] for r in rows(con, "SELECT DISTINCT accession FROM statements WHERE method='llm'")}
-    done |= {r["accession"] for r in rows(con, "SELECT accession FROM review WHERE reason='llm: no output'")}
+    """Filings the LLM has not read yet, hardest first."""
     cand = rows(con, """
-        SELECT f.accession, f.ticker, f.cik, f.filing_date, c.market,
-               SUM(CASE WHEN s.status IN ('cancelled','suspended','forecast','proposed') THEN 1 ELSE 0 END) AS hard,
-               COUNT(s.id) AS n
-        FROM filings f JOIN statements s ON s.accession=f.accession AND s.method='rule'
-        JOIN (SELECT DISTINCT ticker, market FROM events) c ON c.ticker=f.ticker
-        GROUP BY f.accession""")
+        SELECT f.accession, f.issuer_id, f.accepted_at, (f.accepted_at AT TIME ZONE 'America/New_York')::date AS filing_date,
+               i.ticker, i.cik, i.market,
+               COUNT(*) FILTER (WHERE s.status IN ('cancelled','suspended','company_forecast','proposed')) AS hard,
+               COUNT(*) AS n
+        FROM filings f JOIN v_issuers i USING (issuer_id)
+        JOIN statements s ON s.accession=f.accession AND s.method='rule' AND s.superseded_at IS NULL
+        WHERE NOT EXISTS (SELECT 1 FROM extractions x WHERE x.accession=f.accession AND x.extractor LIKE 'llm@%%')
+        GROUP BY f.accession, i.ticker, i.cik, i.market""")
     out = []
     for r in cand:
-        if r["accession"] in done or (tickers and r["ticker"] not in tickers):
+        if tickers and r["ticker"] not in tickers:
             continue
         score = 3 * (r["hard"] > 0) + 2 * (r["market"] != "US") + (r["n"] > 2)
         if score:
@@ -120,84 +129,94 @@ def run_llm(budget: int = 30, tickers=None, log=print) -> None:
     con = connect()
     todo = candidates(con, tickers, budget)
     log(f"llm: {len(todo)} filings queued (model {OLLAMA_MODEL})")
-    for i, f in enumerate(todo, 1):
-        text, _ = sec.filing_text(f["cik"], f["accession"])
-        snip = snippet(text)
-        t0 = datetime.now()
-        try:
-            items = ask(snip)
-        except Exception as e:
-            log(f"  ! {f['ticker']} {f['accession']}: {e}")
+    with Run(con, "llm") as run:
+        for i, f in enumerate(todo, 1):
+            text, _ = sec.filing_text(f["cik"], f["accession"])
+            t0 = datetime.now()
+            try:
+                items = ask(snippet(text))
+            except Exception as e:
+                log(f"  ! {f['ticker']} {f['accession']}: {e}")
+                continue
+            norm_text = _norm(text)
+            clean = []
+            for it in items:
+                quote = str(it.get("quote") or "")[:600]
+                clean.append({"kind": it.get("kind"), "status": it.get("status") if it.get("status") in STATUSES else "mention",
+                              "amount": _num(it.get("amount")) if (_num(it.get("amount")) or 0) >= 0 else None,
+                              "currency": _ccy(it.get("currency")),
+                              "unit": it.get("unit") if it.get("unit") in ("per_share", "per_ads") else None,
+                              "ex_date": _date(it.get("ex_date")), "record_date": _date(it.get("record_date")),
+                              "pay_date": _date(it.get("pay_date")), "quote": quote,
+                              # the WHOLE quote must appear in the filing (v1 checked only its first 120 characters)
+                              "grounded": bool(quote) and _norm(quote) in norm_text})
+            write_statements(con, accession=f["accession"], issuer_id=f["issuer_id"], known_at=f["accepted_at"], method="llm",
+                             extractor=EXTRACTOR, items=clean, text=text, run_id=run.id, grounded=[c["grounded"] for c in clean])
+            reasons = compare_filing(con, f["accession"], run.id)
+            con.commit()
+            log(f"  [{i}/{len(todo)}] {f['ticker']} {f['filing_date']} llm={len(clean)} "
+                f"{'AGREE' if not reasons else '; '.join(reasons)} ({(datetime.now() - t0).total_seconds():.0f}s)")
+        run.summary = {"filings": len(todo)}
+
+
+STATUSES = ("declared", "proposed", "approved", "cancelled", "suspended", "forecast", "mention")
+
+
+def compare_filing(con, accession: str, run_id: int | None) -> list[str]:
+    """Compare the current rule reading of a filing with its LLM reading; open a review item for each
+    disagreement not already open. Returns the reasons."""
+    rule = rows(con, "SELECT * FROM statements WHERE accession=%s AND method='rule' AND superseded_at IS NULL ORDER BY ordinal", (accession,))
+    llm = rows(con, "SELECT * FROM statements WHERE accession=%s AND method='llm' AND superseded_at IS NULL ORDER BY ordinal", (accession,))
+    if not llm:
+        return []
+    reasons = compare(rule, llm)
+    issuer_id = llm[0]["issuer_id"]
+    for code, detail in reasons:
+        exists = con.execute("""SELECT 1 FROM review_items WHERE kind='extraction' AND accession=%s AND detail=%s AND superseded_at IS NULL""",
+                             (accession, detail)).fetchone()
+        if exists:
             continue
-        norm_text = _norm(text)
-        llm_ids = []
-        for it in items:
-            quote = str(it.get("quote") or "")[:600]
-            grounded = int(bool(quote) and _norm(quote)[:120] in norm_text)
-            cur = con.execute(
-                "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,ex_date,record_date,"
-                "pay_date,quote,grounded,confidence,extractor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,'llm@" + OLLAMA_MODEL.replace("'", "") + "')",
-                (f["accession"], f["ticker"], "llm", it.get("kind"), it.get("status"), _num(it.get("amount")),
-                 it.get("currency") if it.get("currency") not in ("null", "") else None, it.get("unit"),
-                 _date(it.get("ex_date")), _date(it.get("record_date")), _date(it.get("pay_date")), quote, grounded, None))
-            llm_ids.append(cur.lastrowid)
-        rule = rows(con, "SELECT * FROM statements WHERE accession=? AND method='rule'", (f["accession"],))
-        llm = rows(con, "SELECT * FROM statements WHERE accession=? AND method='llm'", (f["accession"],))
-        reasons = compare(rule, llm)
-        if not llm:
-            reasons = ["llm: no output"]
-        for reason in reasons:
-            con.execute("INSERT INTO review (accession,ticker,reason,rule_ids,llm_ids) VALUES (?,?,?,?,?)",
-                        (f["accession"], f["ticker"], reason, ",".join(str(r["id"]) for r in rule),
-                         ",".join(str(x) for x in llm_ids)))
+        rid = con.execute("""INSERT INTO review_items (kind, issuer_id, accession, reason_code, detail, run_id)
+                             VALUES ('extraction', %s, %s, %s, %s, %s) RETURNING review_id""",
+                          (issuer_id, accession, code, detail, run_id)).fetchone()["review_id"]
+        for s in rule + llm:
+            con.execute("INSERT INTO review_item_statements VALUES (%s,%s,%s)", (rid, s["statement_id"], s["method"]))
+    return [d for _, d in reasons]
+
+
+def compare_all(log=print) -> int:
+    """Recompare every filing the LLM has read (no LLM calls): after a rule change, or after import."""
+    con = connect()
+    accs = [r["accession"] for r in rows(con, "SELECT DISTINCT accession FROM statements WHERE method='llm' ORDER BY accession")]
+    with Run(con, "llm_compare") as run:
+        n = sum(len(compare_filing(con, a, run.id)) for a in accs)
         con.commit()
-        secs = (datetime.now() - t0).total_seconds()
-        log(f"  [{i}/{len(todo)}] {f['ticker']} {f['filing_date']} rule={len(rule)} llm={len(llm)} "
-            f"{'AGREE' if not reasons else '; '.join(reasons)} ({secs:.0f}s)")
-
-
-def rereview(con, log=print) -> None:
-    """After rules are re-run, recompare every filing the LLM has already read (no LLM calls).
-    Open items are rebuilt; decided items keep their decision with refreshed statement ids."""
-    accs = [r["accession"] for r in rows(con, "SELECT DISTINCT accession FROM statements WHERE method='llm'")]
-    for acc in accs:
-        rule = rows(con, "SELECT * FROM statements WHERE accession=? AND method='rule'", (acc,))
-        llm = rows(con, "SELECT * FROM statements WHERE accession=? AND method='llm'", (acc,))
-        rule_ids, llm_ids = ",".join(str(r["id"]) for r in rule), ",".join(str(r["id"]) for r in llm)
-        con.execute("UPDATE review SET rule_ids=?, llm_ids=? WHERE accession=? AND decision IS NOT NULL", (rule_ids, llm_ids, acc))
-        con.execute("DELETE FROM review WHERE accession=? AND decision IS NULL", (acc,))
-        if rows(con, "SELECT 1 FROM review WHERE accession=? AND decision IS NOT NULL", (acc,)):
-            continue
-        ticker = llm[0]["ticker"]
-        for reason in compare(rule, llm):
-            con.execute("INSERT INTO review (accession,ticker,reason,rule_ids,llm_ids) VALUES (?,?,?,?,?)",
-                        (acc, ticker, reason, rule_ids, llm_ids))
-    con.commit()
-    log(f"rereview: {len(accs)} LLM-read filings recompared")
+        run.summary = {"filings": len(accs), "disagreements": n}
+    log(f"llm compare: {len(accs)} LLM-read filings, {n} disagreements")
+    return n
 
 
 def _key(s: dict) -> tuple:
     return (round(s["amount"], 4) if s["amount"] is not None else None, s["status"] in ("cancelled", "suspended"))
 
 
-def compare(rule: list[dict], llm: list[dict]) -> list[str]:
-    """Reasons for a human to look. Empty list = rules and LLM agree on every amount and date."""
-    reasons = []
+def compare(rule: list[dict], llm: list[dict]) -> list[tuple[str, str]]:
+    """(reason_code, detail) for a human to look at. Empty = rules and LLM agree on every amount and date."""
+    out = []
     for s in llm:
         if not s["grounded"]:
-            reasons.append(f"llm quote not found in filing (amount {s['amount']})")
+            out.append(("llm_ungrounded", f"LLM quote not found in the filing (amount {s['amount']})"))
     real_llm = [s for s in llm if s["status"] != "mention"]
     real_rule = [s for s in rule if s["status"] != "mention"]
-    ra = {_key(s) for s in real_rule}
-    la = {_key(s) for s in real_llm}
+    ra, la = {_key(s) for s in real_rule}, {_key(s) for s in real_llm}
     for k in sorted(la - ra, key=str):
-        reasons.append(f"llm found {k[0]}{' (cancel/suspend)' if k[1] else ''}, rules did not")
+        out.append(("llm_found_extra", f"LLM found {k[0] if k[0] is not None else 'no amount'}{' (cancel/suspend)' if k[1] else ''}, rules did not"))
     for k in sorted(ra - la, key=str):
-        reasons.append(f"rules found {k[0]}{' (cancel/suspend)' if k[1] else ''}, llm did not")
+        out.append(("rules_found_extra", f"rules found {k[0] if k[0] is not None else 'no amount'}{' (cancel/suspend)' if k[1] else ''}, LLM did not"))
     for l in real_llm:
         for r in real_rule:
             if _key(l) == _key(r):
                 for d in ("record_date", "pay_date"):
                     if l[d] and r[d] and l[d] != r[d]:
-                        reasons.append(f"{d} differs for {l['amount']}: rules {r[d]}, llm {l[d]}")
-    return sorted(set(reasons))
+                        out.append(("date_differs", f"{d.replace('_', ' ')} differs for {l['amount']}: rules {r[d]}, LLM {l[d]}"))
+    return sorted(set(out))

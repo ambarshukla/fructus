@@ -1,0 +1,555 @@
+"""Match statements to dividend events, incrementally. Replaces v1's resolve.py, which deleted every
+event and rebuilt it on each run (decisions D-017, D-018).
+
+What it does, per run:
+  1. apply review decisions not yet applied (a reviewer linked, created, ignored, or rejected a reading)
+  2. take every statement with no row in `match_log` (i.e. new since the last run), in the order
+     the market learned them (known_at), and decide ONE of:
+        linked      added as a version of an existing event (confident match)
+        created     a new event, with a permanent id, because nothing it could be matches
+        policy      an issuer-level suspension (not a dividend)
+        review      plausible candidates but not confident: a person decides (review_items)
+        historical  an old dividend quoted later, matching nothing: never creates an event
+        ignored     carries no usable fact (e.g. an undated mention)
+     and record that decision, its rule, score and evidence in `match_log`.
+
+The first load is not special: the archive is replayed through this same path, oldest filing first,
+exactly as if the filings had arrived live.
+
+An event's id never changes. Its displayed state (amount, dates, status) is a FOLD over its versions in
+knowledge-time order (`fold`), cached on the events row and recomputed whenever a version is added, so
+a filing that arrives late (an older document ingested today) slots into the history where it belongs.
+
+Matching a dated statement, strongest first (score in brackets; AUTO_LINK and above links automatically):
+  exact_date        same pay or record date, same class and currency                          [1.0]
+  pending_fill      an undated proposal/forecast event of the same class and currency, announced
+                    within 270 days before, with the same amount                               [0.9]
+                    ... with a different amount (a forecast revised by the declaration)       [0.6]
+  same_amount_window  same class, currency and amount, dates within the issuer's match window   [0.85]
+                    (two or more such candidates -> review)
+Then the CLOSED-EVENT rule: an event whose pay date was more than a week before the statement became
+public is settled. A statement that agrees with it is linked as a confirmation; one that disagrees is
+never applied automatically: it goes to review (or, if it is a historical mention, is set aside).
+A disagreement on the amount fully explained by a known share split is linked as `restated_for_split`.
+
+The match window comes from the issuer's own cadence: a third of the median gap between its regular
+dividends, kept between 21 and 75 days (about 30 days for a quarterly payer, 60 for semi-annual),
+unless `match_window_days` is set for it in companies.yaml.
+"""
+
+from __future__ import annotations
+
+import json
+import statistics
+from datetime import date, timedelta
+
+from .db import Run, connect, rows
+from .settings import markets
+
+AUTO_LINK = 0.75
+HISTORICAL_DAYS = 120   # a statement about a dividend this long before the filing is a mention of the past
+CLOSED_GRACE_DAYS = 7
+WINDOW_MIN, WINDOW_MAX = 21, 75
+DEFAULT_WINDOW = {"US": 30}  # before an issuer has enough history; others default to 60
+
+EVENT_COLS = ("dividend_type", "slot", "status", "amount", "currency", "unit", "ex_date", "ex_date_derived",
+              "record_date", "pay_date", "first_known_at", "last_known_at", "n_versions")
+
+
+# ============================================================================ small helpers
+
+def d(s: str) -> date:
+    return date.fromisoformat(s[:10])
+
+
+def days(a: str, b: str) -> int:
+    return (d(a) - d(b)).days
+
+
+def plus(s: str, n: int) -> str:
+    return (d(s) + timedelta(days=n)).isoformat()
+
+
+def kind_class(kind: str | None) -> str:
+    return kind if kind in ("special", "variable") else "regular"
+
+
+def same_amount(a: float | None, b: float | None) -> bool:
+    return a is not None and b is not None and abs(a - b) < 1e-9
+
+
+def bday_shift(iso: str, n: int) -> str:
+    """Shift by n weekdays. Ignores exchange holidays: derived ex-dates are labelled as derived."""
+    x = d(iso)
+    step = 1 if n > 0 else -1
+    while n:
+        x += timedelta(days=step)
+        if x.weekday() < 5:
+            n -= step
+    return x.isoformat()
+
+
+def derive_ex(market: str, record: str | None) -> str | None:
+    if not record:
+        return None
+    for r in markets()[market]["ex_date_rule"]:
+        lo, hi = str(r["from"]), str(r["to"]) if r["to"] else "9999"
+        if lo <= record <= hi and r.get("offset_bdays") is not None:
+            return bday_shift(record, r["offset_bdays"]) if r["offset_bdays"] else record
+    return bday_shift(record, -1)
+
+
+def anchor(x: dict) -> str | None:
+    return x.get("pay_date") or x.get("record_date")
+
+
+# ============================================================================ loading state
+
+STATEMENT_SQL = """
+    SELECT s.statement_id, s.method, s.issuer_id, s.dividend_type, s.slot, COALESCE(s.slot, s.dividend_type) AS kind,
+           s.status, s.amount, s.currency, s.unit, s.ex_date, s.record_date, s.pay_date, s.period_start, s.period_end,
+           s.known_at, (s.known_at AT TIME ZONE 'America/New_York')::date AS kdate, s.superseded_at, s.accession
+    FROM statements s"""
+
+
+class Issuer:
+    """One issuer's events, held in memory while its new statements are matched."""
+
+    def __init__(self, con, issuer: dict, run_id: int | None):
+        self.con, self.run_id = con, run_id
+        self.id, self.market, self.ticker = issuer["issuer_id"], issuer["market"], issuer["ticker"]
+        self.override = issuer["match_window_days"]
+        self.splits = rows(con, "SELECT effective_date, ratio FROM splits WHERE issuer_id=%s ORDER BY effective_date", (self.id,))
+        self.events: dict[int, dict] = {}
+        for e in rows(con, "SELECT * FROM events WHERE issuer_id=%s AND status <> 'merged' ORDER BY event_id", (self.id,)):
+            e["versions"] = []
+            self.events[e["event_id"]] = e
+        for v in rows(con, STATEMENT_SQL.replace("FROM statements s", ", v.event_id, v.seq, v.change, v.linked_by FROM event_versions v "
+                                                 "JOIN statements s USING (statement_id)") + " WHERE s.issuer_id=%s ORDER BY v.event_id, v.seq",
+                      (self.id,)):
+            if v["event_id"] in self.events:
+                self.events[v["event_id"]]["versions"].append(v)
+        self.policies = rows(con, "SELECT * FROM policy_actions WHERE issuer_id=%s", (self.id,))
+
+    # ---------------------------------------------------------------- the window
+
+    def window(self) -> int:
+        if self.override:
+            return int(self.override)
+        dates = sorted(anchor(e) for e in self.events.values()
+                       if kind_class(e["dividend_type"]) == "regular" and anchor(e) and e["status"] != "cancelled")
+        gaps = [days(b, a) for a, b in zip(dates, dates[1:]) if days(b, a) > 20]
+        if len(gaps) < 3:
+            return DEFAULT_WINDOW.get(self.market, 60)
+        return max(WINDOW_MIN, min(WINDOW_MAX, round(statistics.median(gaps) / 3)))
+
+    # ---------------------------------------------------------------- predicates
+
+    @staticmethod
+    def compatible(e: dict, s: dict) -> bool:
+        ek, sk = e["slot"] or e["dividend_type"], s["kind"]
+        if kind_class(ek) != kind_class(sk) and "unknown" not in (ek, sk):
+            return False
+        return not (e["currency"] and s["currency"] and e["currency"] != s["currency"])
+
+    @staticmethod
+    def closed(e: dict, s: dict) -> bool:
+        return bool(e["pay_date"]) and days(s["kdate"], e["pay_date"]) > CLOSED_GRACE_DAYS
+
+    def differs(self, e: dict, s: dict) -> list[str]:
+        out = []
+        if e["amount"] is not None and s["amount"] is not None and not same_amount(e["amount"], s["amount"]):
+            out.append(f"amount {e['amount']} vs {s['amount']}")
+        for k in ("record_date", "pay_date", "ex_date"):
+            if e[k] and s[k] and e[k] != s[k] and not (k == "ex_date" and e["ex_date_derived"]):
+                out.append(f"{k.replace('_', ' ')} {e[k]} vs {s[k]}")
+        return out
+
+    def split_explains(self, e: dict, s: dict) -> bool:
+        """Is the amount difference exactly a split that happened between the dividend and the statement?"""
+        if not (e["amount"] and s["amount"]):
+            return False
+        when = e["ex_date"] or e["pay_date"]
+        f = 1.0
+        for sp in self.splits:
+            if when < sp["effective_date"] <= s["kdate"]:
+                f *= sp["ratio"]
+        return f != 1.0 and abs(e["amount"] / f - s["amount"]) < 0.0051
+
+    # ---------------------------------------------------------------- writing
+
+    def record(self, s: dict, outcome: str, rule: str, score: float | None = None, event_id: int | None = None, **detail):
+        self.con.execute("INSERT INTO match_log (statement_id, outcome, event_id, rule, score, detail, run_id) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                         (s["statement_id"], outcome, event_id, rule, score, json.dumps(detail, default=str), self.run_id))
+
+    def create(self, s: dict, rule: str, linked_by: str = "auto") -> dict:
+        status = {"company_forecast": "company_forecast", "proposed": "proposed", "cancelled": "cancelled"}.get(s["status"], "declared")
+        r = self.con.execute(
+            """INSERT INTO events (issuer_id, dividend_type, slot, status, amount, currency, unit, record_date, pay_date, ex_date,
+                   first_known_at, last_known_at, n_versions) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,0) RETURNING *""",
+            (self.id, s["dividend_type"], s["slot"], status, s["amount"], s["currency"], s["unit"], s["record_date"], s["pay_date"],
+             s["ex_date"], s["known_at"], s["known_at"])).fetchone()
+        e = {k: (v.isoformat() if hasattr(v, "isoformat") else float(v) if k == "amount" and v is not None else v) for k, v in r.items()}
+        e["versions"] = []
+        self.events[e["event_id"]] = e
+        first = {"new": "new", "company_forecast": "company_forecast", "proposed": "proposed", "cancelled": "cancelled"}
+        self.link(e, s, first.get(s["status"], "new"), rule, 1.0, linked_by)
+        return e
+
+    def change_for(self, e: dict, s: dict) -> tuple[str, bool]:
+        amt_changed = e["amount"] is not None and s["amount"] is not None and not same_amount(e["amount"], s["amount"])
+        if s["method"] == "xbrl":
+            return "xbrl_differs", amt_changed  # caller decides confirms/differs on the quarter's total
+        if s["status"] in ("cancelled", "suspended"):
+            return "cancelled", False
+        if s["status"] in ("proposed", "approved", "company_forecast"):
+            return s["status"], amt_changed
+        if amt_changed or any(e[k] and s[k] and e[k] != s[k] for k in ("record_date", "pay_date")):
+            return "amended", amt_changed
+        return "confirmed", False
+
+    def active_event(self, statement_id: int) -> dict | None:
+        """The event this statement is currently linked to (not retracted since), if any."""
+        for e in self.events.values():
+            mine = [v for v in e["versions"] if v["statement_id"] == statement_id]
+            if mine and mine[-1]["change"] != "retracted":
+                return e
+        return None
+
+    def link(self, e: dict, s: dict, change: str, rule: str, score: float | None, linked_by: str = "auto",
+             amount_changed: bool = False) -> None:
+        if change != "retracted":
+            current = self.active_event(s["statement_id"])
+            if current is not None:   # the one-active-link rule (see event_versions in the schema)
+                raise RuntimeError(f"statement {s['statement_id']} is already linked to event {current['event_id']}")
+        seq = 1 + max((v["seq"] for v in e["versions"]), default=0)
+        self.con.execute(
+            """INSERT INTO event_versions (event_id, seq, statement_id, known_at, change, amount_changed, match_rule, match_score,
+                   linked_by, run_id) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (e["event_id"], seq, s["statement_id"], s["known_at"], change, amount_changed, rule, score, linked_by, self.run_id))
+        e["versions"].append(s | {"event_id": e["event_id"], "seq": seq, "change": change, "linked_by": linked_by})
+        self.refold(e)
+
+    def refold(self, e: dict) -> None:
+        st = fold(e["versions"], self.market)
+        if st is None:
+            return
+        e.update(st)
+        self.con.execute(
+            f"UPDATE events SET {', '.join(f'{c}=%s' for c in EVENT_COLS)}, updated_at=now() WHERE event_id=%s",
+            (*(st[c] for c in EVENT_COLS), e["event_id"]))
+
+    def review(self, s: dict, reason_code: str, detail: str, candidates: list[tuple[dict, float, str]]):
+        rid = self.con.execute(
+            "INSERT INTO review_items (kind, issuer_id, accession, reason_code, detail, run_id) VALUES ('match',%s,%s,%s,%s,%s) RETURNING review_id",
+            (self.id, s.get("accession"), reason_code, detail, self.run_id)).fetchone()["review_id"]
+        self.con.execute("INSERT INTO review_item_statements VALUES (%s,%s,'subject')", (rid, s["statement_id"]))
+        for e, score, why in candidates:
+            self.con.execute("INSERT INTO review_item_candidates VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING", (rid, e["event_id"], score, why))
+        self.record(s, "review", reason_code, max((c[1] for c in candidates), default=None),
+                    candidates=[c[0]["event_id"] for c in candidates], why=detail)
+
+    # ---------------------------------------------------------------- matching
+
+    def match(self, s: dict) -> str:
+        if s["method"] == "xbrl":
+            return self.match_xbrl(s)
+        has_amount, has_date = s["amount"] is not None, bool(s["pay_date"] or s["record_date"])
+        if s["status"] == "suspended" and not (has_amount and has_date):
+            return self.match_policy(s)
+        if s["status"] in ("cancelled", "suspended") and not (has_amount and has_date):
+            return self.match_cancellation(s)
+        if has_amount and has_date:
+            return self.match_dated(s)
+        if has_amount and (s["status"] in ("proposed", "approved", "company_forecast") or (s["status"] == "declared" and self.market != "US")):
+            return self.match_undated(s)
+        self.record(s, "ignored", "no_usable_fact")
+        return "ignored"
+
+    def settle(self, s: dict, e: dict, rule: str, score: float) -> str:
+        """Link s to e, applying the closed-event rule."""
+        diff = self.differs(e, s)
+        historical = days(s["kdate"], anchor(s) or s["kdate"]) > HISTORICAL_DAYS
+        if e["status"] == "cancelled" and s["status"] in ("cancelled", "suspended"):
+            diff = []   # repeating a cancellation already on record is a confirmation, whatever else it quotes
+        if self.closed(e, s) and diff and s["status"] not in ("mention",) or \
+                (self.closed(e, s) and s["status"] == "cancelled" and e["status"] != "cancelled"):
+            if diff and all(x.startswith("amount") for x in diff) and self.split_explains(e, s):
+                self.link(e, s, "restated_for_split", rule, score)
+                self.record(s, "linked", rule, score, e["event_id"], note="amount restated for a later split")
+                return "linked"
+            if historical:
+                self.record(s, "historical", "closed_event_conflict", score, None, event=e["event_id"], differs=diff)
+                return "historical"
+            self.review(s, "closed_event_conflict",
+                        f"{self.ticker}: a filing of {s['kdate']} disagrees with event #{e['event_id']}, settled on {e['pay_date']}: "
+                        + ("; ".join(diff) if diff else "it says cancelled"), [(e, score, rule)])
+            return "review"
+        if self.closed(e, s) and diff:   # a mention quoting a settled dividend differently: note it, change nothing
+            self.record(s, "historical", "mention_differs", score, None, event=e["event_id"], differs=diff)
+            return "historical"
+        change, amt = self.change_for(e, s)
+        self.link(e, s, change, rule, score, amount_changed=amt)
+        self.record(s, "linked", rule, score, e["event_id"])
+        return "linked"
+
+    def match_dated(self, s: dict) -> str:
+        evs = [e for e in self.events.values() if self.compatible(e, s)]
+        # 1. exact date
+        for e in evs:
+            if (s["pay_date"] and e["pay_date"] == s["pay_date"]) or (s["record_date"] and e["record_date"] == s["record_date"]):
+                return self.settle(s, e, "exact_date", 1.0)
+        historical = days(s["kdate"], anchor(s)) > HISTORICAL_DAYS
+        # 2. an undated pending event (proposal / company forecast) that this declaration dates
+        pend = [e for e in evs if not anchor(e) and e["status"] in ("proposed", "company_forecast", "declared")
+                and 0 <= days(s["kdate"], e["first_known_at"]) <= 270 and e["currency"] == s["currency"]]
+        same = [e for e in pend if same_amount(e["amount"], s["amount"])]
+        if len(same) == 1 and not historical:
+            return self.settle(s, same[0], "pending_fill", 0.9)
+        # 3. same amount, dates within the issuer's window
+        w = self.window()
+        near = [e for e in evs if anchor(e) and abs(days(anchor(e), anchor(s))) <= w and same_amount(e["amount"], s["amount"])
+                and e["status"] != "cancelled"]
+        if len(near) == 1:
+            return self.settle(s, near[0], "same_amount_window", 0.85)
+        if len(near) > 1:
+            self.review(s, "ambiguous_candidates",
+                        f"{self.ticker}: {s['amount']} {s['currency']} for {anchor(s)} matches {len(near)} events within {w} days",
+                        [(e, 0.6, f"same amount, {abs(days(anchor(e), anchor(s)))} days apart") for e in near])
+            return "review"
+        if historical:
+            self.record(s, "historical", "no_match", None, window=w)
+            return "historical"
+        # a proposal/forecast revised by the declaration: close in amount (within 25%) but not equal
+        pend = [e for e in pend if e["status"] != "declared" and e["amount"] and abs(s["amount"] / e["amount"] - 1) <= 0.25]
+        if pend and not same:
+            if len(pend) == 1:
+                self.review(s, "pending_amount_differs",
+                            f"{self.ticker}: declared {s['amount']} {s['currency']} for {anchor(s)}; the pending "
+                            f"{pend[0]['status'].replace('_', ' ')} #{pend[0]['event_id']} said {pend[0]['amount']}. Same dividend, revised?",
+                            [(pend[0], 0.6, "undated pending event, different amount")])
+                return "review"
+        # 4. nothing it could be: a new dividend
+        e = self.create(s, "new")
+        self.record(s, "created", "new", 1.0, e["event_id"], window=w)
+        return "created"
+
+    def match_undated(self, s: dict) -> str:
+        """A proposal, approval or company forecast with an amount but no dates."""
+        fd = s["kdate"]
+        cands = sorted([e for e in self.events.values() if e["currency"] == s["currency"] and anchor(e)
+                        and fd <= anchor(e) <= plus(fd, 270) and self.compatible(e, s)], key=anchor)
+        same = [e for e in cands if same_amount(e["amount"], s["amount"])]
+        if same:
+            return self.settle(s, same[0], "undated_to_next_dated", 0.8)
+        if s["status"] == "company_forecast" and cands:
+            return self.settle(s, cands[0], "forecast_to_next_dated", 0.75)
+        if s["status"] == "approved" and cands:
+            self.review(s, "approval_amount_differs",
+                        f"{self.ticker}: approved {s['amount']} {s['currency']}, but the next dated dividend #{cands[0]['event_id']} "
+                        f"is {cands[0]['amount']}", [(cands[0], 0.6, "next dated dividend, different amount")])
+            return "review"
+        pend = [e for e in self.events.values() if not anchor(e) and e["currency"] == s["currency"] and self.compatible(e, s)
+                and e["status"] in ("proposed", "company_forecast", "declared") and 0 <= days(fd, e["first_known_at"]) < 200]
+        if pend:
+            e = sorted(pend, key=lambda e: e["first_known_at"])[-1]
+            return self.settle(s, e, "undated_to_pending", 0.8)
+        if s["status"] in ("proposed", "company_forecast"):
+            e = self.create(s, "new_pending")
+            self.record(s, "created", "new_pending", 1.0, e["event_id"])
+            return "created"
+        self.record(s, "ignored", "undated_no_candidate")
+        return "ignored"
+
+    def match_cancellation(self, s: dict) -> str:
+        fd = s["kdate"]
+        # (a) a later filing repeating a cancellation already recorded
+        already = [e for e in self.events.values() if e["status"] == "cancelled"
+                   and any(abs(days(fd, v["kdate"])) <= 120 for v in e["versions"] if v["status"] == "cancelled")
+                   and (s["amount"] is None or e["amount"] is None or same_amount(e["amount"], s["amount"]))]
+        if already:
+            return self.settle(s, already[-1], "repeats_cancellation", 0.9)
+        # (b) unpaid dividends announced before this filing (3 days' grace for filing lag)
+        pending = [e for e in self.events.values() if e["status"] != "cancelled" and e["first_known_at"][:10] <= fd
+                   and (e["pay_date"] is None or days(e["pay_date"], fd) >= -3)
+                   and (s["amount"] is None or same_amount(e["amount"], s["amount"]))]
+        pending.sort(key=lambda e: e["first_known_at"])
+        if len(pending) == 1 or (pending and s["amount"] is not None):
+            score = 0.9 if s["amount"] is not None else 0.8
+            return self.settle(s, pending[-1], "cancels_unpaid" if s["amount"] is None else "cancels_unpaid_same_amount", score)
+        if pending:
+            self.review(s, "cancellation_ambiguous",
+                        f"{self.ticker}: a filing of {fd} says a dividend is cancelled but gives no amount; {len(pending)} unpaid dividends could be meant",
+                        [(e, 0.5, f"unpaid, announced {e['first_known_at'][:10]}") for e in pending[-4:]])
+            return "review"
+        self.review(s, "cancellation_without_target",
+                    f"{self.ticker}: a filing of {fd} says a dividend is cancelled, but no unpaid dividend is known at that date", [])
+        return "review"
+
+    def match_policy(self, s: dict) -> str:
+        fd = s["kdate"]
+        near = [p for p in self.policies if p["action"] == "suspended" and 0 <= days(fd, p["first_known_at"]) <= 180]
+        if near:
+            pid = near[-1]["policy_id"]
+        else:
+            p = self.con.execute("INSERT INTO policy_actions (issuer_id, action, first_known_at) VALUES (%s,'suspended',%s) RETURNING *",
+                                 (self.id, s["known_at"])).fetchone()
+            pid = p["policy_id"]
+            self.policies.append({"policy_id": pid, "action": "suspended", "first_known_at": s["known_at"]})
+        self.con.execute("INSERT INTO policy_versions (policy_id, statement_id, known_at, run_id) VALUES (%s,%s,%s,%s)",
+                         (pid, s["statement_id"], s["known_at"], self.run_id))
+        self.record(s, "policy", "suspension", 1.0, None, policy_id=pid)
+        return "policy"
+
+    def match_xbrl(self, s: dict) -> str:
+        """A quarter's declared total from XBRL: confirm the text events declared in that quarter, or fill the gap."""
+        hi = plus(s["period_end"], 5)
+        inq = [e for e in self.events.values() if e["dividend_type"] != "special" and e["status"] != "cancelled"
+               and s["period_start"] <= e["first_known_at"][:10] <= hi]
+        if inq:
+            total = sum(e["amount"] or 0 for e in inq)
+            e = sorted(inq, key=lambda e: e["first_known_at"])[-1]
+            change = "xbrl_confirms" if abs(total - s["amount"]) < 0.006 else "xbrl_differs"
+            self.link(e, s, change, "xbrl_quarter", 1.0)
+            self.record(s, "linked", "xbrl_quarter", 1.0, e["event_id"], quarter_total=total)
+            return "linked"
+        if s["amount"] and s["amount"] > 0:
+            e = self.create(s, "new_xbrl_only")
+            self.record(s, "created", "new_xbrl_only", 1.0, e["event_id"])
+            return "created"
+        self.record(s, "ignored", "xbrl_zero")
+        return "ignored"
+
+
+# ============================================================================ the fold
+
+def fold(versions: list[dict], market: str) -> dict | None:
+    """An event's state from its versions, replayed in knowledge-time order. Retracted readings and
+    split restatements are skipped; XBRL totals only count when nothing else describes the event."""
+    retracted = {v["statement_id"] for v in versions if v["change"] == "retracted"}
+    vs = [v for v in versions if v["statement_id"] not in retracted and v["change"] != "restated_for_split"]
+    if any(v["method"] != "xbrl" for v in vs):
+        vs = [v for v in vs if v["method"] != "xbrl"]
+    vs.sort(key=lambda v: (v["known_at"], v["statement_id"]))
+    if not vs:
+        return None
+    s0 = vs[0]
+    ev = {"dividend_type": s0["dividend_type"], "slot": s0["slot"], "amount": s0["amount"], "currency": s0["currency"],
+          "unit": s0["unit"], "ex_date": s0["ex_date"], "record_date": s0["record_date"], "pay_date": s0["pay_date"],
+          "status": {"company_forecast": "company_forecast", "proposed": "proposed",
+                     "cancelled": "cancelled", "suspended": "cancelled"}.get(s0["status"], "declared")}
+    for s in vs[1:]:
+        if s["status"] in ("cancelled", "suspended"):
+            ev["status"] = "cancelled"
+            continue
+        if ev["status"] == "cancelled":
+            continue  # later filings citing a cancelled dividend don't revive it
+        if s["status"] != "company_forecast" or ev["status"] == "company_forecast":
+            if s["amount"] is not None:
+                ev["amount"], ev["currency"], ev["unit"] = s["amount"], s["currency"] or ev["currency"], s["unit"] or ev["unit"]
+        for k in ("ex_date", "record_date", "pay_date"):
+            if s[k]:
+                ev[k] = s[k]
+        if s["dividend_type"] != "unknown" and ev["dividend_type"] in ("unknown", "regular"):
+            ev["dividend_type"], ev["slot"] = s["dividend_type"], s["slot"] or ev["slot"]
+        if s["status"] in ("declared", "approved"):
+            ev["status"] = "declared"
+        elif s["status"] == "proposed" and ev["status"] in ("company_forecast", "proposed"):
+            ev["status"] = "proposed"
+    ev["ex_date_derived"] = False
+    if not ev["ex_date"] and ev["record_date"]:
+        ev["ex_date"], ev["ex_date_derived"] = derive_ex(market, ev["record_date"]), True
+    ev["first_known_at"] = min(v["known_at"] for v in versions if v["statement_id"] not in retracted)
+    ev["last_known_at"] = max(v["known_at"] for v in versions)
+    ev["n_versions"] = len({v["statement_id"] for v in versions if v["statement_id"] not in retracted})
+    return ev
+
+
+# ============================================================================ review decisions
+
+def retract(iss: Issuer, statement_id: int, linked_by: str = "human") -> None:
+    """Withdraw a reading from the event it was linked to (it stays on record, marked retracted)."""
+    e = iss.active_event(statement_id)
+    if e is not None:
+        last = [v for v in e["versions"] if v["statement_id"] == statement_id][-1]
+        iss.link(e, last, "retracted", "review_decision", None, linked_by)
+
+
+def apply_decisions(con, iss: Issuer, log=print) -> int:
+    """Apply the latest decision on each review item that has one not yet applied."""
+    pending = rows(con, """
+        SELECT DISTINCT ON (r.review_id) r.review_id, r.kind, d.decision_id, d.decision, d.target_event_id
+        FROM review_items r JOIN review_decisions d USING (review_id)
+        WHERE r.issuer_id=%s AND r.review_id IN (SELECT review_id FROM review_decisions WHERE applied_at IS NULL)
+        ORDER BY r.review_id, d.decided_at DESC, d.decision_id DESC""", (iss.id,))
+    for p in pending:
+        sts: dict[str, list[dict]] = {}
+        for r in rows(con, STATEMENT_SQL.replace("SELECT ", "SELECT x.role, ", 1)
+                      + " JOIN review_item_statements x USING (statement_id) WHERE x.review_id=%s", (p["review_id"],)):
+            sts.setdefault(r["role"], []).append(r)
+        if p["kind"] == "extraction":
+            if p["decision"] in ("accept_llm", "reject_both"):
+                for s in sts.get("rule", []):
+                    retract(iss, s["statement_id"])
+            if p["decision"] in ("accept_rule", "reject_both"):
+                for s in sts.get("llm", []):
+                    retract(iss, s["statement_id"])
+            # accepted LLM statements are now eligible; the normal pass below matches them
+        else:
+            for s in sts.get("subject", []):
+                retract(iss, s["statement_id"])   # undo an earlier decision on this item, if any
+                if p["decision"] == "link":
+                    e = iss.events.get(p["target_event_id"])
+                    if e:
+                        change, amt = iss.change_for(e, s)
+                        iss.link(e, s, change, "review_decision", None, "human", amount_changed=amt)
+                elif p["decision"] == "new_event":
+                    iss.create(s, "review_decision", "human")
+        con.execute("UPDATE review_decisions SET applied_at=now() WHERE review_id=%s AND applied_at IS NULL", (p["review_id"],))
+    return len(pending)
+
+
+# ============================================================================ the run
+
+ELIGIBLE = """
+    WHERE s.issuer_id=%s AND s.superseded_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM match_log m WHERE m.statement_id=s.statement_id)
+      AND (s.method IN ('rule', 'xbrl')
+           OR s.statement_id IN (   -- LLM readings only once a reviewer accepted them
+               SELECT x.statement_id FROM review_item_statements x
+               JOIN LATERAL (SELECT decision FROM review_decisions d WHERE d.review_id=x.review_id
+                             ORDER BY decided_at DESC, decision_id DESC LIMIT 1) last ON true
+               WHERE x.role='llm' AND last.decision='accept_llm'))
+      AND NOT EXISTS (   -- rule readings a reviewer rejected never enter
+               SELECT 1 FROM review_item_statements x
+               JOIN LATERAL (SELECT decision FROM review_decisions d WHERE d.review_id=x.review_id
+                             ORDER BY decided_at DESC, decision_id DESC LIMIT 1) last ON true
+               WHERE x.statement_id=s.statement_id AND x.role='rule' AND last.decision IN ('accept_llm', 'reject_both'))
+    ORDER BY s.known_at, CASE s.method WHEN 'xbrl' THEN 1 ELSE 0 END, s.accession, s.ordinal"""
+
+
+def match_issuer(con, issuer: dict, run_id: int | None, log=print) -> dict:
+    iss = Issuer(con, issuer, run_id)
+    n_dec = apply_decisions(con, iss, log)
+    tally: dict[str, int] = {}
+    for s in rows(con, STATEMENT_SQL + ELIGIBLE, (iss.id,)):
+        outcome = iss.match(s)
+        tally[outcome] = tally.get(outcome, 0) + 1
+    con.commit()
+    if tally or n_dec:
+        log(f"match {iss.ticker:6} window={iss.window():3}d decisions={n_dec} " + " ".join(f"{k}={v}" for k, v in sorted(tally.items())))
+    return tally | ({"decisions": n_dec} if n_dec else {})
+
+
+def match_all(tickers: list[str] | None = None, log=print) -> dict:
+    con = connect()
+    total: dict[str, int] = {}
+    with Run(con, "match") as run:
+        for issuer in rows(con, "SELECT issuer_id, ticker, market, match_window_days FROM v_issuers ORDER BY ticker"):
+            if tickers and issuer["ticker"] not in tickers:
+                continue
+            for k, v in match_issuer(con, issuer, run.id, log).items():
+                total[k] = total.get(k, 0) + v
+        run.summary = total
+    log(f"match: {total}")
+    return total

@@ -7,11 +7,15 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+# The project folder (config/, data/). In a checkout it is two levels above this file; an installed
+# copy (the Docker image) says where it is with FRUCTUS_ROOT.
+ROOT = Path(os.environ.get("FRUCTUS_ROOT") or Path(__file__).resolve().parents[2])
 CONFIG_DIR = ROOT / "config"
 DATA_DIR = ROOT / "data"
 RAW_DIR = DATA_DIR / "raw"
-DB_PATH = DATA_DIR / "fructus.db"
+# The raw archive (several GB) lives with the pipeline, not on the web host. FRUCTUS_ARCHIVE=0 says
+# "not here": pages then show stored context and link to sec.gov.
+ARCHIVE_ENABLED = os.environ.get("FRUCTUS_ARCHIVE", "1") != "0"
 
 
 def _load_dotenv() -> None:
@@ -45,7 +49,20 @@ def _code_version() -> str:
         return "unknown"
 
 
-CODE_VERSION = _code_version()
+CODE_VERSION = os.environ.get("CODE_VERSION") or _code_version()
+
+
+def _rules_version() -> str:
+    """Version of the rule extractor = a hash of its source. A statement's natural key includes this, so
+    re-running the same rules adds nothing, and only a change to the rules themselves (not to any other
+    file) produces a new reading of each filing."""
+    import hashlib
+    src = (Path(__file__).parent / "rules.py").read_bytes() + (CONFIG_DIR / "markets.yaml").read_bytes()
+    return "rules@" + hashlib.sha256(src).hexdigest()[:10]
+
+
+RULES_VERSION = _rules_version()
+SQLITE_PATH = DATA_DIR / "fructus.db"   # the v1 database, read once by scripts/import_v1.py
 
 
 def companies() -> list[dict]:

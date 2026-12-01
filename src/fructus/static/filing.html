@@ -90,13 +90,14 @@ function show(tab) {
 function drawLineage(d) {
   const L = d.lineage, a = L.archive, f = d.filing;
   const step = (n, title, body) => `<div class="ln"><div class="ln-n">${n}</div><div><div class="ln-t">${title}</div><div class="ln-b">${body}</div></div></div>`;
-  const status = a.present ? (a.verified === 1 ? `<span class="badge good">✓ verified</span>` : a.verified === 0 ? `<span class="badge crit">✕ hash mismatch</span>` : `<span class="badge warn">not yet verified</span>`)
+  const status = a.hosted ? `<span class="badge">kept with the pipeline, not on this server</span>` : a.present ? (a.verified === 1 ? `<span class="badge good">✓ verified</span>` : a.verified === 0 ? `<span class="badge crit">✕ hash mismatch</span>` : `<span class="badge warn">not yet verified</span>`)
     : `<span class="badge warn">not archived yet</span>`;
   $("#lineage").innerHTML = (f.sha256 ? [
     step(1, "Source: SEC EDGAR", `<a href="${L.source_url}" target="_blank" rel="noopener" class="mono" style="word-break:break-all">${esc(L.source_url)}</a><br>accepted by SEC ${esc(L.accepted_at ?? f.filing_date)} · fetched ${esc(L.fetched_at ?? "—")}`),
     step(2, "Raw archive (byte for byte)", `${status} ${a.present ? `${(a.bytes / 1024).toFixed(0)} KB · <span class="mono">${esc(a.path)}</span> · <a href="/filings/${acc}/raw">download</a>` : ""}
       <br>SHA-256 recorded at first read: <span class="mono" style="word-break:break-all">${esc(L.sha256)}</span>
-      ${a.present ? `<br><button id="verify">Verify now</button> <span id="vres" class="muted"></span>` : ""}`),
+      ${a.present ? `<br><button id="verify">Verify now</button> <span id="vres" class="muted"></span>` : ""}
+      ${a.hosted && a.verified === 1 ? `<br>verified against this hash when archived (${esc((a.archived_at || "").slice(0, 10))})` : ""}`),
     step(3, "Extracted text", `${L.text.chars.toLocaleString()} characters: every text document, tags stripped (see the <i>Full extracted text</i> tab)`),
     step(4, "Statements", `${L.statements} extracted, ${L.statements_used} used · by <span class="mono">${L.extractors.map(esc).join(", ") || "—"}</span>`),
     step(5, "Dividend events", L.events.length ? L.events.map((id) => `<a href="/company/${f.ticker}">#${id}</a>`).join(" ") : `<span class="muted">none: nothing from this filing reached an event</span>`),
@@ -181,7 +182,11 @@ function loadText() {
     $("#fulltext").classList.remove("muted");
     $("#fulltext").innerHTML = html;
     if (target) document.getElementById("t" + target)?.scrollIntoView({ block: "center" });
-  }).catch(() => ($("#fulltext").textContent = "No cached text for this filing."));
+  }).catch(() => ($("#fulltext").innerHTML = data.lineage.archive.hosted
+    ? `The full extracted text is kept with the raw archive, on the machine that runs the pipeline, not on this server.
+       The <b>Extracted</b> tab shows the passage around each statement; the complete submission is on
+       <a href="${data.lineage.source_url}" target="_blank" rel="noopener">sec.gov ↗</a>.`
+    : "No cached text for this filing."));
 }
 </script>
 </body>

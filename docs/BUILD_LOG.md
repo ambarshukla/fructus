@@ -60,3 +60,32 @@
   Non-US is honestly worse: Korea (annual totals read as quarterly), France (AGM finals missing
   from the extracted history), UK (6 forecasts only). The payout-ratio model is poor everywhere
   (12-16%) and is never chosen.
+
+## 2026-12-01: schema v2, append-only, Postgres, hosted
+
+- Moved from SQLite to Postgres 16 (D-021) and stopped deleting anything (D-017). The schema is one
+  migration, `001_schema_v2.sql`: issuers keyed on CIK, securities with FIGIs (26 of 27 mapped; WBA,
+  taken private in 2025, is `not_found`), statements keyed by source + extractor version, events with
+  permanent ids, versions, a match log, a review queue with decisions appended, and derived tables
+  stamped with their run.
+- Replaced `resolve.py` (rebuild everything) with `matcher.py` (link new statements only, D-018) and
+  the closed-event rule (D-019). Dropped `forecast.py` and the `forecasts` table: `projections` covers it.
+- Rebuilt from the raw archive, not migrated: the current rules re-read 1,448 dividend filings and
+  produced exactly v1's 1,432 statements. The v1 file contributed only what can't be rebuilt (filing
+  register, 23 LLM readings, XBRL facts, the 22 Nov live forecasts).
+- First replay sent 92 statements to review. Reading them showed two rules too eager: a repeated
+  cancellation of an already-cancelled dividend was flagged as a conflict (34 items, HSBC and
+  Barclays 2020), and undated pending dividends attracted unrelated declarations (a TTE €3.40 annual
+  proposal against a €0.90 interim). Fixed; 29 remain, and they are the right ones to ask a person
+  about (D-018). v1 had silently applied 16 of them as dividend cancellations: they were share
+  cancellations.
+- Results unchanged where they should be: 311 events (v1 309); backtest 439 scored, median amount
+  error 0.89%, timing median 4 days; check counts within a few of v1. Risk precision rose from 36% to
+  40% because the false cancellations no longer count as adverse events.
+- Small fixes on the way: the LLM grounding check now compares the whole quote (it compared the
+  first 120 characters); EPS and dividend XBRL facts are filtered to the `USD/shares` unit; XBRL
+  statements no longer need placeholder `filings` rows; `statements.confidence` and
+  `events.last_changed` (never read) are gone.
+- 34 tests (rules, matcher, storage, API) against a real Postgres. Production setup rehearsed end to
+  end on a throwaway Postgres 16: roles, restore, grants, the pipeline as `fructus_pipeline`, the
+  web container taking a review decision as `fructus_web`, and both roles refused DELETE and TRUNCATE.
