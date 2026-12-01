@@ -187,3 +187,19 @@ runs on the host. The pipeline writes to the production database through an SSH 
 one copy of the truth and no dump-and-replace. Without the archive, filing pages show the passage
 stored with each statement and link documents to sec.gov. Code deploys on merge to `main` through a
 forced-command SSH key that can only run a fixed script on the host.
+
+## D-023 Re-reading with a new rule version: carry, or stop counting
+A fix to the rules changes their version, and the next `reextract` reads every dividend filing
+again. The earlier readings stay (marked `superseded`), and each new statement is matched like this:
+- **identical to the reading it replaces** (same filing, same values): it takes over that reading's
+  outcome, linked to the same event (`carried_from_previous_reading`), so ids and history don't churn;
+- **different**: it goes through normal matching, like any new statement.
+An event's state is folded only from readings **in force** (not superseded, not retracted). An event
+left with none is **withdrawn**: kept with its id and history, hidden from pages and forecasts.
+Suspensions whose readings are all superseded are withdrawn the same way, and open review items
+about superseded readings are retired. Nothing is deleted.
+First use (1 Dec 2026): the rules learned to ignore preferred-stock redemption terms, spin-offs paid
+in stock, and share cancellations listed beside dividends ("share cancellation and dividends",
+"cancellation of acquired stocks", "shares held in treasury"). Rehearsed on a copy of production:
+1,601 filings re-read; event #312 (a $1,000 GE Series D redemption price, from a 2019 10-Q) withdrawn;
+open match reviews 29 → 14, every share-cancellation false positive gone.

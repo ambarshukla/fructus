@@ -14,9 +14,10 @@ How fructus runs in production (decisions D-021, D-022).
 - **One production database**, on the host. The pipeline runs on the laptop (it needs the raw
   archive and the local LLM) and writes to that database through an SSH tunnel. Nothing is ever
   dumped over it: after the initial load, the only way data changes is by being added.
-- **Three roles.** `fructus_owner` owns the schema and runs migrations. `fructus_pipeline` and
+- **Four roles.** `fructus_owner` owns the schema and runs migrations. `fructus_pipeline` and
   `fructus_web` can read, insert and update, and **cannot DELETE or TRUNCATE anything**. The web role
-  can only write the tables a review decision touches.
+  can only write the tables a review decision touches. `fructus_reader` is for people browsing the
+  data: SELECT only, read-only sessions.
 - **The web container is small** (about 140 MB with two workers; limit 300 MB) and stateless.
   Where the raw archive is not present it shows the stored context around each quote, and links
   each document to sec.gov.
@@ -69,6 +70,20 @@ How fructus runs in production (decisions D-021, D-022).
 ```bash
 deploy/pipeline-production.sh refresh      # reference, ingest, xbrl, match, checks, predict
 deploy/pipeline-production.sh llm compare match checks   # LLM second opinions (Ollama running)
+```
+
+After a change to `rules.py` (a new rule version, D-023):
+
+```bash
+deploy/pipeline-production.sh reextract match compare checks predict
+```
+
+## Looking at the data from the laptop
+
+```bash
+ssh -i KEY -N -L 15433:127.0.0.1:5432 user@host        # leave running
+# then any Postgres client: 127.0.0.1:15433, database fructus, user fructus_reader,
+# password READER_PASSWORD from deploy/.env on the host
 ```
 
 ## Updating the code

@@ -361,7 +361,7 @@ def list_companies() -> list[dict]:
                    COUNT(*) FILTER (WHERE status='cancelled') AS cancelled,
                    MIN(COALESCE(pay_date, record_date, first_seen)) AS first_date, MAX(COALESCE(pay_date, record_date, first_seen)) AS last_date
             FROM v_events GROUP BY ticker""")}
-        susp = {r["issuer_id"]: r["n"] for r in rows(con, "SELECT issuer_id, COUNT(*) AS n FROM policy_actions GROUP BY 1")}
+        susp = {r["issuer_id"]: r["n"] for r in rows(con, "SELECT issuer_id, COUNT(*) AS n FROM policy_actions WHERE withdrawn_at IS NULL GROUP BY 1")}
         docs = {r["issuer_id"]: r for r in rows(con, """SELECT issuer_id, COUNT(*) AS filings, COUNT(*) FILTER (WHERE mentions_dividend)
                                                        AS dividend_filings FROM filings GROUP BY 1""")}
         warns = {r["ticker"]: r["n"] for r in rows(con, "SELECT ticker, COUNT(*) AS n FROM v_checks WHERE result IN ('warn','fail') GROUP BY 1")}
@@ -392,7 +392,7 @@ VERSIONS_SQL = """
            COALESCE(s.accession, x.accession) AS accession, f.form, COALESCE(f.url, '') AS url, f.title
     FROM v_versions v JOIN statements s USING (statement_id) LEFT JOIN filings f ON f.accession = s.accession
     LEFT JOIN xbrl_facts x ON x.fact_id = s.fact_id
-    JOIN events e USING (event_id) WHERE e.issuer_id=%s ORDER BY v.event_id, v.seq"""
+    JOIN events e USING (event_id) WHERE e.issuer_id=%s AND s.superseded_at IS NULL ORDER BY v.event_id, v.seq"""
 
 
 @app.get("/api/companies/{ticker}")
@@ -413,7 +413,8 @@ def company_detail(ticker: str, as_of: str | None = None) -> dict:
                                   v.statement_id, (v.known_at AT TIME ZONE 'America/New_York')::date AS known_at, s.quote, s.method,
                                   s.accession, f.form, f.url, f.title
                            FROM policy_actions p JOIN policy_versions v USING (policy_id) JOIN statements s USING (statement_id)
-                           JOIN filings f ON f.accession = s.accession WHERE p.issuer_id=%s ORDER BY p.policy_id, v.known_at""", (iid,))
+                           JOIN filings f ON f.accession = s.accession WHERE p.issuer_id=%s AND p.withdrawn_at IS NULL
+                             AND s.superseded_at IS NULL ORDER BY p.policy_id, v.known_at""", (iid,))
     by_ev: dict[int, list] = {}
     for v in vers:
         by_ev.setdefault(v["event_id"], []).append(v)

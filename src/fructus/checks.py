@@ -78,7 +78,7 @@ def _coverage(con, c: dict, evs: list[dict]) -> list[tuple]:
     out = []
     dated = sorted((e for e in evs if (e["pay_date"] or e["record_date"]) and e["status"] != "forecast"),
                    key=lambda e: e["pay_date"] or e["record_date"])
-    policy = rows(con, "SELECT (first_known_at AT TIME ZONE 'America/New_York')::date AS first_seen, action FROM policy_actions WHERE issuer_id=%s",
+    policy = rows(con, "SELECT (first_known_at AT TIME ZONE 'America/New_York')::date AS first_seen, action FROM policy_actions WHERE issuer_id=%s AND withdrawn_at IS NULL",
                   (c["issuer_id"],))
     today = date.today().isoformat()
     limit = 200 if c["market"] == "US" else 400

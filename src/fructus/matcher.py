@@ -52,6 +52,7 @@ CLOSED_GRACE_DAYS = 7
 WINDOW_MIN, WINDOW_MAX = 21, 75
 DEFAULT_WINDOW = {"US": 30}  # before an issuer has enough history; others default to 60
 
+CONTENT_COLS = ("dividend_type", "slot", "status", "amount", "currency", "unit", "ex_date", "record_date", "pay_date")
 EVENT_COLS = ("dividend_type", "slot", "status", "amount", "currency", "unit", "ex_date", "ex_date_derived",
               "record_date", "pay_date", "first_known_at", "last_known_at", "n_versions")
 
@@ -119,9 +120,10 @@ class Issuer:
         self.con, self.run_id = con, run_id
         self.id, self.market, self.ticker = issuer["issuer_id"], issuer["market"], issuer["ticker"]
         self.override = issuer["match_window_days"]
+        self.withdrawn = 0
         self.splits = rows(con, "SELECT effective_date, ratio FROM splits WHERE issuer_id=%s ORDER BY effective_date", (self.id,))
         self.events: dict[int, dict] = {}
-        for e in rows(con, "SELECT * FROM events WHERE issuer_id=%s AND status <> 'merged' ORDER BY event_id", (self.id,)):
+        for e in rows(con, "SELECT * FROM events WHERE issuer_id=%s AND status NOT IN ('merged', 'withdrawn') ORDER BY event_id", (self.id,)):
             e["versions"] = []
             self.events[e["event_id"]] = e
         for v in rows(con, STATEMENT_SQL.replace("FROM statements s", ", v.event_id, v.seq, v.change, v.linked_by FROM event_versions v "
@@ -129,7 +131,7 @@ class Issuer:
                       (self.id,)):
             if v["event_id"] in self.events:
                 self.events[v["event_id"]]["versions"].append(v)
-        self.policies = rows(con, "SELECT * FROM policy_actions WHERE issuer_id=%s", (self.id,))
+        self.policies = rows(con, "SELECT * FROM policy_actions WHERE issuer_id=%s AND withdrawn_at IS NULL", (self.id,))
 
     # ---------------------------------------------------------------- the window
 
@@ -233,6 +235,10 @@ class Issuer:
     def refold(self, e: dict) -> None:
         st = fold(e["versions"], self.market)
         if st is None:
+            # no reading in force any more (all superseded or retracted): withdrawn, kept with its id and history
+            self.con.execute("UPDATE events SET status='withdrawn', updated_at=now() WHERE event_id=%s", (e["event_id"],))
+            self.events.pop(e["event_id"], None)
+            self.withdrawn += 1
             return
         e.update(st)
         self.con.execute(
@@ -251,7 +257,54 @@ class Issuer:
 
     # ---------------------------------------------------------------- matching
 
+    def carry(self, s: dict) -> str | None:
+        """A re-read by a newer extractor version that produced an IDENTICAL statement from the same filing
+        takes over the previous reading's outcome: the same event, the same policy action, or the same
+        'ignored' / 'historical'. Readings that changed go through normal matching."""
+        prev = self.con.execute(f"""
+            SELECT p.statement_id, m.outcome, m.rule, m.event_id, m.detail FROM statements p JOIN match_log m USING (statement_id)
+            WHERE p.accession=%(accession)s AND p.method=%(method)s AND p.superseded_at IS NOT NULL
+              AND {' AND '.join(f'p.{c} IS NOT DISTINCT FROM %({c})s' for c in CONTENT_COLS)}
+            ORDER BY p.statement_id DESC LIMIT 1""", s).fetchone()
+        if prev is None or prev["outcome"] == "review":
+            return None
+        rule = "carried_from_previous_reading"
+        if prev["outcome"] in ("linked", "created"):
+            e = self.active_event(prev["statement_id"])
+            if e is None:
+                return None
+            self.link(e, s, "confirmed", rule, 1.0)
+            self.record(s, "linked", rule, 1.0, e["event_id"], previous_statement=prev["statement_id"])
+            return "linked"
+        if prev["outcome"] == "policy":
+            pid = prev["detail"].get("policy_id")
+            self.con.execute("INSERT INTO policy_versions (policy_id, statement_id, known_at, run_id) VALUES (%s,%s,%s,%s)",
+                             (pid, s["statement_id"], s["known_at"], self.run_id))
+            self.record(s, "policy", rule, 1.0, None, policy_id=pid, previous_statement=prev["statement_id"])
+            return "policy"
+        self.record(s, prev["outcome"], rule, None, None, previous_statement=prev["statement_id"], previous_rule=prev["rule"])
+        return prev["outcome"]
+
+    def sweep_superseded(self) -> None:
+        """After a re-read: events whose readings were superseded are refolded from what is still in force
+        (withdrawn if nothing is); suspensions and open review items about superseded readings are retired."""
+        for e in list(self.events.values()):
+            if any(v.get("superseded_at") for v in e["versions"]):
+                self.refold(e)
+        self.con.execute("""UPDATE policy_actions p SET withdrawn_at = now() WHERE p.issuer_id=%s AND p.withdrawn_at IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM policy_versions v JOIN statements s USING (statement_id)
+                                            WHERE v.policy_id=p.policy_id AND s.superseded_at IS NULL)""", (self.id,))
+        self.con.execute("""UPDATE review_items r SET superseded_at = now() WHERE r.issuer_id=%s AND r.superseded_at IS NULL
+                            AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.review_id=r.review_id)
+                            AND EXISTS (SELECT 1 FROM review_item_statements x JOIN statements s USING (statement_id)
+                                        WHERE x.review_id=r.review_id AND x.role IN ('subject', 'rule') AND s.superseded_at IS NOT NULL)""",
+                         (self.id,))
+
     def match(self, s: dict) -> str:
+        if s["method"] in ("rule", "llm"):
+            carried = self.carry(s)
+            if carried:
+                return carried
         if s["method"] == "xbrl":
             return self.match_xbrl(s)
         has_amount, has_date = s["amount"] is not None, bool(s["pay_date"] or s["record_date"])
@@ -424,9 +477,12 @@ class Issuer:
 # ============================================================================ the fold
 
 def fold(versions: list[dict], market: str) -> dict | None:
-    """An event's state from its versions, replayed in knowledge-time order. Retracted readings and
-    split restatements are skipped; XBRL totals only count when nothing else describes the event."""
+    """An event's state from its versions, replayed in knowledge-time order. Only readings IN FORCE count:
+    not retracted by a reviewer and not superseded by a newer extractor version (D-023). Split
+    restatements are skipped; XBRL totals only count when nothing else describes the event.
+    None = nothing in force (the event is withdrawn)."""
     retracted = {v["statement_id"] for v in versions if v["change"] == "retracted"}
+    retracted |= {v["statement_id"] for v in versions if v.get("superseded_at")}
     vs = [v for v in versions if v["statement_id"] not in retracted and v["change"] != "restated_for_split"]
     if any(v["method"] != "xbrl" for v in vs):
         vs = [v for v in vs if v["method"] != "xbrl"]
@@ -460,7 +516,7 @@ def fold(versions: list[dict], market: str) -> dict | None:
     if not ev["ex_date"] and ev["record_date"]:
         ev["ex_date"], ev["ex_date_derived"] = derive_ex(market, ev["record_date"]), True
     ev["first_known_at"] = min(v["known_at"] for v in versions if v["statement_id"] not in retracted)
-    ev["last_known_at"] = max(v["known_at"] for v in versions)
+    ev["last_known_at"] = max(v["known_at"] for v in versions if v["statement_id"] not in retracted)
     ev["n_versions"] = len({v["statement_id"] for v in versions if v["statement_id"] not in retracted})
     return ev
 
@@ -535,6 +591,9 @@ def match_issuer(con, issuer: dict, run_id: int | None, log=print) -> dict:
     for s in rows(con, STATEMENT_SQL + ELIGIBLE, (iss.id,)):
         outcome = iss.match(s)
         tally[outcome] = tally.get(outcome, 0) + 1
+    iss.sweep_superseded()
+    if iss.withdrawn:
+        tally["withdrawn"] = iss.withdrawn
     con.commit()
     if tally or n_dec:
         log(f"match {iss.ticker:6} window={iss.window():3}d decisions={n_dec} " + " ".join(f"{k}={v}" for k, v in sorted(tally.items())))

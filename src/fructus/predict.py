@@ -129,7 +129,7 @@ def load_events(con, c: dict) -> list[dict]:
                                CASE s.status WHEN 'company_forecast' THEN 'forecast' ELSE s.status END AS status,
                                s.amount, s.accession, s.quote
                         FROM v_versions v JOIN statements s USING (statement_id) JOIN events e USING (event_id)
-                        WHERE e.issuer_id=%s AND v.change_type NOT IN ('retracted', 'restated_for_split')
+                        WHERE e.issuer_id=%s AND s.superseded_at IS NULL AND v.change_type NOT IN ('retracted', 'restated_for_split')
                           AND NOT EXISTS (SELECT 1 FROM event_versions r WHERE r.event_id=v.event_id
                                           AND r.statement_id=v.statement_id AND r.change='retracted')
                         ORDER BY v.event_id, v.seq""", (c["issuer_id"],))
@@ -423,7 +423,7 @@ class Ranges:
 def policy_dates(con, c: dict) -> list[str]:
     """When dividend suspensions (issuer-level policy actions) became public."""
     return sorted(r["d"] for r in rows(con, """SELECT (first_known_at AT TIME ZONE 'America/New_York')::date AS d FROM policy_actions
-                                               WHERE issuer_id=%s AND action='suspended'""", (c["issuer_id"],)))
+                                               WHERE issuer_id=%s AND action='suspended' AND withdrawn_at IS NULL""", (c["issuer_id"],)))
 
 
 def run_backtest(con, run_id: int, log=print) -> list[dict]:

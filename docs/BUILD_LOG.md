@@ -89,3 +89,15 @@
 - 34 tests (rules, matcher, storage, API) against a real Postgres. Production setup rehearsed end to
   end on a throwaway Postgres 16: roles, restore, grants, the pipeline as `fructus_pipeline`, the
   web container taking a review decision as `fructus_web`, and both roles refused DELETE and TRUNCATE.
+
+## 2026-12-01 (later): live, then the first re-read
+
+- Live at the project's hostname: the web container (≈130 MB) on the host, the database inside the
+  host's existing Postgres, the pipeline writing from the laptop through an SSH tunnel.
+- First production refresh: 159 new filings (149 older 10-Q/10-Ks that v1 only knew from XBRL, now
+  read, plus 10 filed since 22 Nov); 49 confirmations, 2 new events. One was real (GE's $0.28 of
+  April 2024, found only in a 10-Q). The other was a preferred-stock redemption price ($1,000).
+- Append-only meant it could not just be deleted, which exposed the missing half of re-extraction:
+  what happens to an event when a new rule version stops producing its reading (D-023). Built that,
+  fixed the rules, and rehearsed on a copy of production before running it there.
+- Added a read-only `fructus_reader` role for browsing the production data from the laptop.

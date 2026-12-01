@@ -172,7 +172,11 @@ def compare_filing(con, accession: str, run_id: int | None) -> list[str]:
     reasons = compare(rule, llm)
     issuer_id = llm[0]["issuer_id"]
     for code, detail in reasons:
-        exists = con.execute("""SELECT 1 FROM review_items WHERE kind='extraction' AND accession=%s AND detail=%s AND superseded_at IS NULL""",
+        # the same disagreement is already open, about the CURRENT readings (an item about superseded readings
+        # is retired by the matcher's sweep, so it doesn't count)
+        exists = con.execute("""SELECT 1 FROM review_items r WHERE r.kind='extraction' AND r.accession=%s AND r.detail=%s
+                                AND r.superseded_at IS NULL AND NOT EXISTS (SELECT 1 FROM review_item_statements x
+                                    JOIN statements s USING (statement_id) WHERE x.review_id=r.review_id AND s.superseded_at IS NOT NULL)""",
                              (accession, detail)).fetchone()
         if exists:
             continue
