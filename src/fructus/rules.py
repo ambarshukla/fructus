@@ -68,13 +68,16 @@ KIND_RULES = [
 # sentences about things that are not ordinary-share cash dividends
 NOISE = re.compile(r"prefer(?:ence|red)\s+(?:share|stock)|depositary\s+(?:share|receipt)s?\s*,?\s*(?:each\s+)?represent|"
                    r"\bfee\b|dividend equivalent|dividend reinvestment plan|stock dividend|dividend of .{0,30}shares of|"
-                   r"tax credit|withholding|non-cumulative|\bnotes?\b due|coupon", re.I)
+                   r"tax credit|withholding|non-cumulative|\bnotes?\b due|coupon|"
+                   # preferred-share terms ("may redeem ... the Series D ... $1,000 per share") and spin-offs paid in stock
+                   r"\bredeem\w*|\bredemption\b|\bSeries [A-Z]\b|dividend of [\w ]{0,30}common stock", re.I)
 
 # sentences about buybacks / treasury shares / share cancellation: only a direct "cancel ... dividend" counts
-SHARE_CANCEL = re.compile(r"cancel\w*\s+(?:of\s+)?(?:\w+\s+){0,3}(?:shares|stock)\b|(?:shares|stock)\b[^.]{0,120}?\bwill be cancel\w*|"
+SHARE_CANCEL = re.compile(r"cancel\w*\s+(?:of\s+)?(?:\w+\s+){0,3}(?:shares?|stocks?)\b|held in treasury|(?:shares|stock)\b[^.]{0,120}?\bwill be cancel\w*|"
                           r"(?:share|stock)s?\s+(?:\w+\s+){0,3}cancel\w*|scheme shares|treasury (?:share|stock)|buy-?backs?|"
                           r"repurchase|for cancellation|acquisition and/or cancellation", re.I)
-DIRECT_DIVIDEND_CANCEL = re.compile(r"cancel\w*\s+(?:the\s+|its\s+|our\s+)?(?:[\w-]+\s+){0,5}dividend"
+# ("share cancellation and dividends" lists two things: the words in between may not include and / or)
+DIRECT_DIVIDEND_CANCEL = re.compile(r"cancel\w*\s+(?:the\s+|its\s+|our\s+)?(?:(?!and\b|or\b)[\w-]+\s+){0,5}dividend"
                                     r"|dividends?\b[^.]{0,60}\b(?:was|were|has been|have been|is|be|being)\s+(?:cancel|withdrawn)", re.I)
 SCRIP_PROGRAMME = re.compile(r"scrip dividend (?:programme|program|scheme|alternative)|scrip programme", re.I)
 

@@ -116,3 +116,33 @@ def test_ex_date_rule_by_settlement_cycle():
     assert derive_ex("US", "2024-05-10") == "2024-05-09"   # T+2: one business day before record
     assert derive_ex("US", "2024-06-10") == "2024-06-10"   # T+1: ex = record
     assert bday_shift("2025-08-18", -1) == "2025-08-15"    # Monday -> Friday
+
+
+def test_false_cancellations_from_the_match_review_queue():
+    """Real sentences that v1 applied as dividend cancellations and v2's matcher sent to review."""
+    for text, market in [
+        ("Capital does not change due to the cancellation of acquired stocks within the range of dividend payable income.", "KR"),
+        ("These positive effects were partially offset by the effects from share cancellation and cash dividends paid to "
+         "Deutsche Bank shareholders.", "DE"),
+        ("The increase of € 1.3 billion is mainly attributable to the distributable profit generated in 2024 as well as an increase "
+         "in other revenue reserves, partly offset by effect from share cancellation and dividend distribution.", "DE"),
+        ("POSCO HOLDINGS will pursue a balanced shareholder return policy by enhancing shareholder value through corporate growth "
+         "while returning profits to shareholders through treasury share cancellations and base dividends.", "KR"),
+        ("Boeing will not pay any dividend or make any distribution on shares of Common Stock held in treasury.", "US"),
+        ("(a) The board of directors of Parent shall have ratified, authorized and approved the Contribution and Distribution and "
+         "not withdrawn such authorization and approval, and shall have declared the dividend of SpinCo Common Stock to Parent "
+         "stockholders.", "US"),
+    ]:
+        assert [s for s in extract(text, market) if s.status == "cancelled"] == [], text
+
+
+def test_real_dividend_cancellation_still_found():
+    s = one("The Board has cancelled the fourth interim dividend for 2019 of $0.21 per ordinary share.", "UK")
+    assert (s.status, s.amount) == ("cancelled", 0.21)
+
+
+def test_preferred_redemption_terms_are_not_a_dividend():
+    text = ("The corporation may redeem, to the extent of lawfully available funds, the Series D, at the option of the corporation, "
+            "in whole or in part, from time to time, on any dividend payment date on or after January 21, 2021, at a redemption "
+            "price equal to $1,000 per share, plus any declared and unpaid dividends, without accumulation of any undeclared dividends.")
+    assert extract(text, "US") == []

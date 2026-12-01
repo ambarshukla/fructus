@@ -134,3 +134,69 @@ def test_suspension_is_a_policy_action_not_a_dividend(con, world):
     run(con, iss)
     assert events(con, iss) == []
     assert len(rows(con, "SELECT * FROM policy_actions")) == 1
+
+
+def reread(con, sid: int, **changes) -> int | None:
+    """A newer extractor version re-reads the filing behind statement `sid`: the old reading is superseded,
+    and (unless changes={'gone': True}) a new reading with the given changes is added."""
+    con.execute("UPDATE statements SET superseded_at=now() WHERE statement_id=%s", (sid,))
+    if changes.pop("gone", False):
+        con.commit()
+        return None
+    cols = ("issuer_id", "method", "accession", "ordinal", "known_at", "dividend_type", "slot", "status", "amount", "currency",
+            "unit", "ex_date", "record_date", "pay_date", "quote")
+    old = rows(con, f"SELECT {', '.join(cols)} FROM statements WHERE statement_id=%s", (sid,))[0] | changes
+    new = con.execute(f"INSERT INTO statements ({', '.join(cols)}, extractor) VALUES ({', '.join(['%s'] * len(cols))}, 'test@2') "
+                      "RETURNING statement_id", tuple(old[c] for c in cols)).fetchone()["statement_id"]
+    con.commit()
+    return new
+
+
+def test_identical_reread_keeps_the_event(con, world):
+    iss = world.issuer()
+    sid = world.statement(iss, "2024-01-10", amount=0.25, pay="2024-02-15")
+    run(con, iss)
+    [e] = events(con, iss)
+    new = reread(con, sid)
+    run(con, iss)
+    assert outcome(con, new) == {"outcome": "linked", "rule": "carried_from_previous_reading"}
+    [e2] = events(con, iss)
+    assert (e2["event_id"], e2["status"], e2["n_versions"]) == (e["event_id"], "declared", 1)
+
+
+def test_reading_that_disappears_withdraws_the_event(con, world):
+    iss = world.issuer()
+    good = world.statement(iss, "2024-01-10", amount=0.25, pay="2024-02-15")
+    junk = world.statement(iss, "2019-07-31", amount=1000, pay="2021-01-21")   # GE 2019: a preferred redemption clause
+    run(con, iss)
+    assert len(events(con, iss)) == 2
+    reread(con, good)
+    reread(con, junk, gone=True)            # the fixed rules no longer read it as a dividend
+    assert run(con, iss)["withdrawn"] == 1
+    statuses = sorted(e["status"] for e in events(con, iss))
+    assert statuses == ["declared", "withdrawn"]      # kept, with its id and history, not deleted
+    assert len(rows(con, "SELECT * FROM v_events")) == 1
+
+
+def test_changed_reading_amends_through_normal_matching(con, world):
+    iss = world.issuer()
+    sid = world.statement(iss, "2024-01-10", amount=0.25, pay="2024-02-15")
+    run(con, iss)
+    new = reread(con, sid, amount=0.26)     # the new rules read the amount differently
+    run(con, iss)
+    assert outcome(con, new)["rule"] == "exact_date"
+    [e] = events(con, iss)
+    assert float(e["amount"]) == 0.26
+
+
+def test_open_review_about_a_superseded_reading_is_retired(con, world):
+    iss = world.issuer(market="UK")
+    world.statement(iss, "2020-02-18", amount=0.10, pay="2020-04-14", currency="USD")
+    world.statement(iss, "2020-02-18", amount=0.20, pay="2020-06-14", currency="USD", kind="special")
+    run(con, iss)
+    sid = world.statement(iss, "2020-04-01", amount=None, status="cancelled")
+    run(con, iss)
+    assert len(rows(con, "SELECT * FROM review_items WHERE superseded_at IS NULL")) == 1
+    reread(con, sid, gone=True)             # it was a share cancellation after all
+    run(con, iss)
+    assert rows(con, "SELECT * FROM review_items WHERE superseded_at IS NULL") == []
