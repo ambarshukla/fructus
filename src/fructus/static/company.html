@@ -34,7 +34,7 @@
   </div>
   <div class="chart" id="chart"><div class="tip" id="tip"></div></div>
   <p class="muted" style="font-size:12px;margin:4px 2px">Each line runs from the day the dividend was first announced (knowledge time) to the day it was paid (business time).
-    Drag the slider to replay what the market knew on any date: later filings disappear, and the events are rebuilt from the versions public at that time.</p>
+    Drag the slider to replay what the market knew on any date: later filings disappear, and each event is shown as its versions public at that time describe it (a replay on screen; nothing stored changes).</p>
 
   <h2>Payment calendar</h2>
   <p class="muted" style="font-size:12px;margin:0 2px 6px">Each dividend sits in the month it is paid (or its record month, dashed, when no pay date was published).
@@ -310,7 +310,7 @@ function funnel(e) {
   for (let h = 1; h <= 4; h++) s += `<text x="${X(h)}" y="${H - 8}" text-anchor="middle">${h} ahead</text>`;
   s += `<text x="${P.l - 6}" y="${Y(hi / 1.03) + 4}" text-anchor="end">${money(hi / 1.03, e.currency)}</text><text x="${P.l - 6}" y="${Y(lo / 0.97) + 4}" text-anchor="end">${money(lo / 0.97, e.currency)}</text>`;
   s += `</svg>`;
-  return `<h3>Baseline forecasts for this dividend</h3>
+  return `<h3>Backtest forecasts for this dividend</h3>
     <div class="legend"><span><span class="dot" style="background:var(--text-muted)"></span>no change</span><span><span class="dot" style="background:var(--series-1)"></span>annual raise</span></div>${s}
     <div class="muted" style="font-size:12px">Each point is a forecast made 1–4 dividends before this one, using only filings public then (split-adjusted).</div>`;
 }

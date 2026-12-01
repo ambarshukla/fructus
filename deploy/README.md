@@ -88,9 +88,9 @@ ssh -i KEY -N -L 15433:127.0.0.1:5432 user@host        # leave running
 
 ## Updating the code
 
-Manually, on the host: `cd /opt/fructus/src && git pull && cd deploy && CODE_VERSION=$(git rev-parse --short HEAD) docker compose up -d --build`.
+Today this is manual. On the host: `cd /opt/fructus/src && git pull && cd deploy && CODE_VERSION=$(git rev-parse --short HEAD) docker compose up -d --build`.
 
-Or automatically on merge to `main`: install `host-deploy.sh` as `/opt/fructus/bin/deploy.sh`
+To deploy automatically on merge to `main` instead (prepared, not switched on): install `host-deploy.sh` as `/opt/fructus/bin/deploy.sh`
 (root-owned, not writable by the deploy user), add the public half of a new key to
 `~/.ssh/authorized_keys` as
 `command="/opt/fructus/bin/deploy.sh",restrict ssh-ed25519 AAAA... fructus-deploy`, set the

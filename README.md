@@ -3,6 +3,8 @@
 Dividend histories rebuilt from SEC EDGAR filings, for US companies and for UK, German, French,
 Japanese and Korean companies that file with the SEC.
 
+Live: https://fructus.ambarshukla.dev
+
 > Independent personal project. Built only from public sources (SEC EDGAR filings and issuers' XBRL
 > data). Extraction is automated and can be wrong, so every number links back to the filing it came from.
 

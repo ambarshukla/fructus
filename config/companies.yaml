@@ -7,7 +7,8 @@
 # look_for: what made the company interesting. Written before the data was pulled
 #           and NOT treated as fact: the timeline shows what the filings say.
 # splits:   share splits that change per-share history (ratio = new shares per old).
-#           Detected splits are also extracted from filings; these are the expected ones.
+#           This list is the only source of splits (nothing detects them from filings yet):
+#           a split missing here leaves that company's per-share history unadjusted.
 
 companies:
   # ---------------- United States (8-K) ----------------
