@@ -81,7 +81,7 @@ function show(tab) {
       load();
     } else {
       $("#origwrap").innerHTML = data.has_original
-        ? `<p class="muted" style="font-size:12.5px">Not archived yet: fetched from SEC.</p><iframe class="orig" sandbox="" referrerpolicy="no-referrer" src="/filings/${acc}/original" title="Original filing"></iframe>`
+        ? `<p class="muted" style="font-size:12.5px">Fetched from SEC: the byte-for-byte archive is kept with the pipeline, not on this server.</p><iframe class="orig" sandbox="" referrerpolicy="no-referrer" src="/filings/${acc}/original" title="Original filing"></iframe>`
         : `<div class="card muted">No primary document for this record (it comes from XBRL facts). Open the filing index instead.</div>`;
     }
   }

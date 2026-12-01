@@ -20,7 +20,6 @@
   issuer report. 10-Q / 10-K = US quarterly / annual reports. 20-F = foreign annual report.
 - **XBRL**: machine-readable tagging in financial filings. `CommonStockDividendsPerShareDeclared`
   is the US GAAP concept used for reconciliation.
-- **Knowledge time vs business time**: when a fact became public vs when the thing it describes happens.
 - **Point-in-time**: evaluating as of a past date using only what was known then. Avoids look-ahead leakage.
 - **Grounding**: checking that an LLM's claimed source text actually exists in the document.
 - **PRA**: Prudential Regulation Authority, the UK bank regulator. In March 2020 it asked large UK
@@ -29,8 +28,8 @@
 - **FIGI**: Financial Instrument Global Identifier, an open standard (OpenFIGI). Identifies an instrument
   at three levels: listing, composite (country) and share class. An ADR and the ordinary share behind
   it have different FIGIs.
-- **Knowledge time**: when the market could know a fact: the EDGAR acceptance timestamp of the filing
-  that states it. Distinct from business time (ex / record / pay).
+- **Knowledge time vs business time**: when the market could know a fact (the EDGAR acceptance
+  timestamp of the filing that states it) vs when the thing it describes happens (ex / record / pay).
 - **Statement**: one dividend fact read from one source by one extractor version.
 - **Event**: one dividend, with a permanent id assigned when it is first seen.
 - **Version**: a statement linked to an event. An event's state is the fold of its versions in knowledge-time order.
@@ -40,5 +39,13 @@
   A disagreeing statement about it goes to review instead of changing it.
 - **Superseded**: a statement read by an older extractor version that has since read the filing again.
   Kept, not deleted.
+- **In force**: a statement that is neither superseded nor retracted. Only these shape an event.
+- **Carried**: a re-read statement identical to the one it replaces, linked to the same event.
+- **Retracted**: a link withdrawn by a reviewer's later decision (a `retracted` version, not a deletion).
+- **Withdrawn**: an event with no statement in force any more (e.g. its only reading was a rule error).
+  Kept with its id and history; not shown.
+- **Review item**: a question for a person. *Extraction*: the rules and the LLM read a filing differently.
+  *Match*: the matcher is not confident which dividend a statement belongs to.
+- **Run**: one execution of a pipeline step. Derived rows (checks, backtests, risk scores) carry its id.
 - **Append-only**: rows are added, never deleted and re-inserted. Enforced in production by roles
   without DELETE or TRUNCATE.

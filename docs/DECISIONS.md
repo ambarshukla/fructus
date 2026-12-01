@@ -1,5 +1,8 @@
 # Decisions
 
+A log, kept in the order decisions were made. Earlier entries are not rewritten when a later one changes
+them; a **Now:** line says what replaced them. D-017 to D-023 describe the current design.
+
 ## D-001 Primary filings only, via SEC EDGAR
 Dividend data from aggregators (Yahoo, Nasdaq) is convenient but secondary, split-adjusted after the
 fact, and has unclear redistribution terms. EDGAR is primary, free, and has a documented access
@@ -11,6 +14,8 @@ A dividend is an **event** (company, kind, pay or record date). Every filing sta
 **version**, stamped with its filing date. Business time (ex / record / pay) and knowledge time (filing
 date) are separate columns, never overwritten. This allows point-in-time replay ("as known on") and
 honest backtests. Updating one row in place would lose the cancellation story completely.
+**Now:** an event is identified by a permanent id assigned when first seen, not by its dates (D-017,
+D-018), and knowledge time is the EDGAR acceptance timestamp, not the filing date (D-021).
 
 ## D-003 Rules first, LLM second, human last
 A 7B local model takes 30-60 s per filing and mislabels things (in testing it called a US quarterly
@@ -33,12 +38,15 @@ in italics, and the `ex_date_rule` check compares stated ex-dates with the rule.
 Earnings releases cite last year's dividend for comparison. Treating every per-share amount as a
 declaration would fill the timeline with ghosts. Such statements are kept as `mention` for audit and
 ignored by the resolver. Dated statements whose dates fall more than 120 days before the filing are
-treated as historical, not news.
+treated as historical, not news. **Now:** the matcher records these as `ignored` (`no_usable_fact`)
+and `historical` in `match_log`; the 120 days is `HISTORICAL_DAYS` in `matcher.py`.
 
 ## D-007 Cancellations attach to one event
 An undated "the dividend was cancelled" applies to the most recent unpaid event announced before
 the filing, or is merged with a cancellation already recorded in the past 120 days. The first version
 applied it to every open event and wrongly cancelled a dividend that had already been paid.
+**Now:** it attaches automatically only when exactly one unpaid dividend fits, or the amount is given;
+with several candidates it goes to review, and with none it goes to review too (D-018).
 
 ## D-008 Per-ADS amounts and preference dividends are excluded
 "$0.50 per ADS" restates the ordinary dividend at the ADS ratio, and preference-share dividends are a
@@ -56,12 +64,16 @@ Two naive forecasts (no change; annual raise of the same %) on split-adjusted am
 the point-in-time evaluation harness. A real model needs features this project doesn't have
 (earnings, payout ratio, guidance, news), and needs human analysts for exactly the events these
 baselines miss: 2020 cancellations, cuts, suspensions.
+**Now:** replaced by D-016 (five models, a fixed choice rule, a scored ledger). `forecast.py` and its
+table were removed in v2.
 
 ## D-012 Short write transactions
 The pipeline steps run concurrently (ingest is network-bound, the LLM is CPU-bound, the API reads
 throughout). Two early runs died with "database is locked": a reparse held one transaction for
 minutes, and ingest ran the extractor on large annual reports inside its transaction. The rule now:
 do the slow work (fetch, extract, model call) first, then open a write, commit per filing.
+**Now:** Postgres (D-021) has no file lock, but the rule stays: one filing (or one company, for
+matching) is one transaction, so a failure leaves the database as it was before that unit.
 
 ## D-013 Show the source, safely
 Every version links to `/filing/{accession}`, which shows (1) the passage of extracted text around the
@@ -70,25 +82,29 @@ document as filed, fetched from SEC on first view and cached. Filings are third-
 original is served with `Content-Security-Policy: default-src 'none'` (no scripts, no outbound
 requests except SEC images) inside an `<iframe sandbox="">`. A `<base>` tag points relative image links
 at SEC. The SHA-256 of the raw submission is shown, so the text can be tied to the exact bytes fetched.
+**Now:** where the raw archive is present (the laptop) documents come from it; on the hosted site,
+which has no archive, the passage stored with each statement is shown and the "as filed" view is
+fetched from SEC once and cached (D-022).
 
 ## D-014 A dividend can't be cancelled after it is paid
 New cancellations attach only to events whose pay date is on or after the filing date (3 days'
 grace). Found when Hang Seng Bank's privatisation ("Scheme Shares ... will be cancelled") cancelled an
 HSBC dividend paid two weeks earlier. Later repeats of a real cancellation still merge (D-007).
+**Now:** generalised by the closed-event rule (D-019).
 
 ## D-015 Full raw archive, verified
 Earlier versions kept only the extracted text and the SHA-256 of the raw submission, so the hash
 proved what was read but couldn't be re-checked. Now the complete submission (every document,
 images uuencoded inside it) is stored gzipped, byte for byte, as `<accession>.submission.txt.gz`.
-`pipeline archive` backfills older filings by re-downloading and comparing hashes: `raw_verified = 1`
+`pipeline archive` backfills older filings by re-downloading and comparing hashes: `raw_verified = true`
 only when the bytes equal what the extractors originally read, and a mismatch is flagged, never replaced.
 Every document and image is served from the archive, so the "as filed" view works offline. Each
-statement records the code that produced it (`rules@<git commit>`, `-dirty` if uncommitted changes
-were present; `llm@<model>`; `xbrl@companyfacts`). Cost: a few GB of disk for ~2,600 filings, which
-is acceptable for lineage.
-
-Known gap: event IDs are rebuilt on every resolve, so "event #N" is not a stable identifier. A
-stable natural key (company + kind + pay/record date) is the next lineage step.
+statement records the code that produced it (`llm@<model>`; `xbrl@companyfacts`; for the rules,
+see below). Cost: a few GB of disk for ~2,600 filings, which is acceptable for lineage.
+**Now:** the rules' version is `rules@<hash of rules.py and markets.yaml>` (a rules change, and only a
+rules change, means a re-read: D-023), and the git commit is kept beside it in `code_version`. The
+"known gap" recorded here (event ids rebuilt on every run) was closed by permanent ids (D-017); the
+natural-key idea it proposed was rejected because a key made of dates changes when a date does.
 
 ## D-016 Predictions: explainable projections, a fixed choice rule, honest point-in-time scoring
 - **What is projected:** the next 4 regular dividends per company: date (pay, or record where no
@@ -106,15 +122,17 @@ stable natural key (company + kind + pay/record date) is the next lineage step.
   history. Without a full recent cycle the cadence can't be read from the data, so it's skipped
   rather than guessed. This trades coverage for honesty.
 - **Ledger:** live projections are stored with their date and code version, and are never deleted.
-  Each `pipeline predict` run scores any whose dividend has since become public, and logs a summary
-  row (`eval_runs`), so the effect of code changes is visible over time.
+  Each `pipeline predict` run scores any whose dividend has since become public (a row in
+  `projection_scores`; the projection itself is never changed) and logs its headline metrics in
+  `eval_summaries`, so the effect of code changes is visible over time.
 - **Risk:** a points scorecard (payout > 100%, negative or falling EPS, recent cut, dividend wording in
   filings: suspend / cancel / reduce / review / preserve capital / regulator; "raise" scores -1). Not a
   classifier: about 30 adverse events across 27 companies is far too few to train or validate one.
 
 ## D-011 Pinned dependency versions
 The development machine's application-control policy only allows certain compiled wheels
-(pydantic-core in particular) to load. Versions are pinned to ones known to work.
+(pydantic-core in particular) to load. Versions are pinned to ones known to work (psycopg's binary
+build included).
 
 ## D-017 Append-only: the database is treated as production
 Before v2, `resolve` deleted every event and version and rebuilt them on each run, so "event #N"
@@ -152,6 +170,8 @@ First replay: 1,616 statements; 477 linked, 311 events created, 49 suspensions, 
 16 are "cancellations" that are really share cancellations or buybacks (which v1 had applied
 automatically as dividend cancellations), 9 are approvals of an annual total against a quarterly
 interim, and 4 are genuine revisions (a forecast later declared at a different amount).
+Those are the numbers of the first replay. The current ones are on the site's overview page ("How each
+statement was matched") and in the review queue.
 
 ## D-019 A paid dividend is closed
 Can a paid dividend's history change? Its facts almost never do; what changes is what we know:
@@ -170,14 +190,14 @@ listing, composite and share-class FIGIs. A ticker OpenFIGI cannot map is stored
 error: WBA is the one today (taken private in 2025). Splits are their own table with a source; the
 split-adjusted amount is computed when read, never stored over the original.
 
-## D-021 Postgres, three roles, one production database
+## D-021 Postgres, separate roles, one production database
 Replaces D-004. Postgres gives exact NUMERIC money, real DATE / TIMESTAMPTZ types (the EDGAR acceptance
 timestamp is now the knowledge time, so two filings on one day are ordered correctly), CHECK
 constraints on every enum-like column, enforced foreign keys, JSONB, and safe concurrent writes from
 the pipeline and the API. Migrations are numbered SQL files applied once and checksummed; editing an
 applied one is an error. In production the database lives inside the host's existing Postgres
-(memory is the host's constraint), with three roles: an owner that runs migrations, and pipeline and
-web roles that cannot DELETE or TRUNCATE. The v1 SQLite file was read once (`pipeline import-v1`) for
+(memory is the host's constraint), with four roles: an owner that runs migrations, pipeline and
+web roles that cannot DELETE or TRUNCATE, and a read-only role for people browsing the data. The v1 SQLite file was read once (`pipeline import-v1`) for
 what can't be rebuilt from the raw archive: the filing register, the 23 LLM readings, XBRL facts and
 the 22 Nov live forecasts; everything else was rebuilt from the archive through the normal pipeline.
 
@@ -185,8 +205,9 @@ the 22 Nov live forecasts; everything else was rebuilt from the archive through 
 The raw archive (several GB) and the local LLM stay on the laptop; only the web app (about 140 MB)
 runs on the host. The pipeline writes to the production database through an SSH tunnel, so there is
 one copy of the truth and no dump-and-replace. Without the archive, filing pages show the passage
-stored with each statement and link documents to sec.gov. Code deploys on merge to `main` through a
-forced-command SSH key that can only run a fixed script on the host.
+stored with each statement and link documents to sec.gov. Code is deployed by pulling `main` on the
+host and rebuilding the container. Deploying on merge, through a forced-command SSH key that can
+only run a fixed script, is prepared (`deploy/host-deploy.sh`, the CI `deploy` job) but switched off.
 
 ## D-023 Re-reading with a new rule version: carry, or stop counting
 A fix to the rules changes their version, and the next `reextract` reads every dividend filing

@@ -57,7 +57,8 @@ def _rules_version() -> str:
     re-running the same rules adds nothing, and only a change to the rules themselves (not to any other
     file) produces a new reading of each filing."""
     import hashlib
-    src = (Path(__file__).parent / "rules.py").read_bytes() + (CONFIG_DIR / "markets.yaml").read_bytes()
+    # line endings normalised: the same rules checked out on Windows (CRLF) and Linux (LF) are one version
+    src = b"".join(p.read_bytes().replace(b"\r\n", b"\n") for p in (Path(__file__).parent / "rules.py", CONFIG_DIR / "markets.yaml"))
     return "rules@" + hashlib.sha256(src).hexdigest()[:10]
 
 
