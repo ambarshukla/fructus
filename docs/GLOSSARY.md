@@ -25,3 +25,20 @@
 - **Grounding**: checking that an LLM's claimed source text actually exists in the document.
 - **PRA**: Prudential Regulation Authority, the UK bank regulator. In March 2020 it asked large UK
   banks to cancel dividends.
+- **CIK**: Central Index Key, SEC's permanent id for a filer. fructus keys issuers on it (tickers change).
+- **FIGI**: Financial Instrument Global Identifier, an open standard (OpenFIGI). Identifies an instrument
+  at three levels: listing, composite (country) and share class. An ADR and the ordinary share behind
+  it have different FIGIs.
+- **Knowledge time**: when the market could know a fact: the EDGAR acceptance timestamp of the filing
+  that states it. Distinct from business time (ex / record / pay).
+- **Statement**: one dividend fact read from one source by one extractor version.
+- **Event**: one dividend, with a permanent id assigned when it is first seen.
+- **Version**: a statement linked to an event. An event's state is the fold of its versions in knowledge-time order.
+- **Match window**: how far apart two statements' dates may be and still describe the same dividend,
+  derived from the issuer's cadence (about a third of the gap between its dividends).
+- **Closed event**: a dividend whose pay date passed more than a week before a new statement appeared.
+  A disagreeing statement about it goes to review instead of changing it.
+- **Superseded**: a statement read by an older extractor version that has since read the filing again.
+  Kept, not deleted.
+- **Append-only**: rows are added, never deleted and re-inserted. Enforced in production by roles
+  without DELETE or TRUNCATE.

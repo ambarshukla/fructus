@@ -17,6 +17,8 @@ Three parts, all point-in-time (a forecast "made at" T uses only what was public
    landed inside the stated range, or whether the dividend was cancelled instead. Ranges themselves
    are point-in-time: built only from errors of forecasts already resolved by that date.
    Live projections are stored forever and scored when the real declaration arrives.
+   Storage is append-only: a projection row is never changed; each predict run appends its scores to
+   `projection_scores` and its backtest under its own run id (the pages read the latest run).
 
 3. RISK SCORECARD (not a classifier: far too few cuts to train one): payout ratio, EPS trend,
    recent cuts, and dividend-related wording in filings ("suspend", "review the dividend",
@@ -28,13 +30,13 @@ from __future__ import annotations
 import json
 import re
 import statistics
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 
 from . import sec
-from .db import connect, rows
-from .resolve import derive_ex
+from .db import Run, connect, money, rows
+from .matcher import derive_ex
 from .rules import split_sentences
-from .settings import CODE_VERSION, companies
+from .settings import CODE_VERSION
 
 HORIZONS = 4
 MODELS = ("no_change", "seasonal_slot", "annual_raise", "payout_ratio", "guidance")
@@ -111,11 +113,26 @@ def src_of(v: dict, label: str) -> dict:
 # --------------------------------------------------------------------------- data, as known at a date
 
 
+def issuers(con) -> list[dict]:
+    """Companies as the forecasting code expects them: ticker, name, market, windows, splits."""
+    out = rows(con, "SELECT issuer_id, ticker, name, market, windows FROM v_issuers ORDER BY ticker")
+    sp = rows(con, "SELECT issuer_id, effective_date AS date, ratio FROM splits ORDER BY effective_date")
+    for c in out:
+        c["splits"] = [x for x in sp if x["issuer_id"] == c["issuer_id"]]
+    return out
+
+
 def load_events(con, c: dict) -> list[dict]:
-    evs = rows(con, "SELECT * FROM events WHERE ticker=?", (c["ticker"],))
-    vers = rows(con, """SELECT v.event_id, v.known_at, v.change, s.id AS statement_id, s.method, s.status, s.amount,
-                               s.accession, s.quote FROM versions v JOIN statements s ON s.id=v.statement_id
-                        JOIN events e ON e.id=v.event_id WHERE e.ticker=? ORDER BY v.event_id, v.seq""", (c["ticker"],))
+    evs = rows(con, "SELECT * FROM v_events WHERE issuer_id=%s", (c["issuer_id"],))
+    # versions as readings: retracted readings and split restatements carry no amount of their own
+    vers = rows(con, """SELECT v.event_id, v.known_at, v.change, s.statement_id, s.method,
+                               CASE s.status WHEN 'company_forecast' THEN 'forecast' ELSE s.status END AS status,
+                               s.amount, s.accession, s.quote
+                        FROM v_versions v JOIN statements s USING (statement_id) JOIN events e USING (event_id)
+                        WHERE e.issuer_id=%s AND v.change_type NOT IN ('retracted', 'restated_for_split')
+                          AND NOT EXISTS (SELECT 1 FROM event_versions r WHERE r.event_id=v.event_id
+                                          AND r.statement_id=v.statement_id AND r.change='retracted')
+                        ORDER BY v.event_id, v.seq""", (c["issuer_id"],))
     by = {}
     for v in vers:
         by.setdefault(v["event_id"], []).append(v)
@@ -142,13 +159,11 @@ def state_at(e: dict, t: str) -> dict | None:
     return {"status": status, "adj": raw * e["ratio"] if raw is not None else None, "first": vs[0], "latest": vs[-1]}
 
 
-def eps_facts(con, ticker: str) -> list[dict]:
-    f = rows(con, """SELECT period_start, period_end, value, filed, accession FROM xbrl WHERE ticker=? AND concept='EarningsPerShareDiluted'
-                     AND period_start IS NOT NULL ORDER BY filed""", (ticker,))
-    if not f:
-        f = rows(con, """SELECT period_start, period_end, value, filed, accession FROM xbrl WHERE ticker=? AND concept='EarningsPerShareBasic'
-                         AND period_start IS NOT NULL ORDER BY filed""", (ticker,))
-    return f
+def eps_facts(con, issuer_id: int) -> list[dict]:
+    """EPS facts, as first reported. Unit must be USD/shares: a few filers tag per-share values 'pure'."""
+    q = """SELECT period_start, period_end, value, filed, accession FROM xbrl_facts WHERE issuer_id=%s AND concept=%s
+           AND unit='USD/shares' AND period_start IS NOT NULL ORDER BY filed, fact_id"""
+    return rows(con, q, (issuer_id, "EarningsPerShareDiluted")) or rows(con, q, (issuer_id, "EarningsPerShareBasic"))
 
 
 def ttm_eps(c: dict, facts: list[dict], t: str) -> tuple[float, dict] | None:
@@ -371,16 +386,16 @@ def score_against(c: dict, E: list[dict], proj: dict, base_anchor: str, policy_d
         return {"outcome": "open"}
     a = after[k - 1]
     st = state_at(a, "9999-12-31")
-    ref = f"{c['ticker']}|{a['cls']}|{a['anchor']}"
+    ref = a["id"]   # the permanent event id
     if st["status"] == "cancelled":
-        return {"outcome": "cancelled", "actual_status": "cancelled", "actual_anchor": a["anchor"], "actual_ref": ref,
+        return {"outcome": "cancelled", "actual_status": "cancelled", "actual_anchor": a["anchor"], "actual_event_id": ref,
                 "actual_amount": st["adj"]}
     if st["status"] != "firm" or st["adj"] is None:
         return {"outcome": "open"}
     same_type = proj["anchor_type"] == "pay" and a["pay_date"] or proj["anchor_type"] == "record" and a["record_date"]
     actual_date = (a["pay_date"] if proj["anchor_type"] == "pay" else a["record_date"]) if same_type else a["anchor"]
     out = {"outcome": "scored", "actual_status": "paid" if a["status"] == "paid" else a["status"], "actual_anchor": actual_date,
-           "actual_amount": st["adj"], "actual_ref": ref, "days_err": days(actual_date, proj["anchor_date"]),
+           "actual_amount": st["adj"], "actual_event_id": ref, "days_err": days(actual_date, proj["anchor_date"]),
            "ape": abs(proj["amount"] - st["adj"]) / st["adj"] if proj["amount"] is not None and st["adj"] else None}
     out["date_in_range"] = int(proj["anchor_lo"] <= actual_date <= proj["anchor_hi"])
     if proj.get("amount_lo") is not None:
@@ -405,16 +420,18 @@ class Ranges:
         return max(0.005, pct(errs, 0.8)), len(errs)
 
 
-def policy_dates(evs: list[dict]) -> list[str]:
-    return sorted(e["first_seen"] for e in evs if e["kind"] == "policy" and e["status"] == "suspended")
+def policy_dates(con, c: dict) -> list[str]:
+    """When dividend suspensions (issuer-level policy actions) became public."""
+    return sorted(r["d"] for r in rows(con, """SELECT (first_known_at AT TIME ZONE 'America/New_York')::date AS d FROM policy_actions
+                                               WHERE issuer_id=%s AND action='suspended'""", (c["issuer_id"],)))
 
 
 def run_backtest(con, run_id: int, log=print) -> list[dict]:
     allp = []
-    for c in companies():
+    for c in issuers(con):
         evs = load_events(con, c)
-        facts = eps_facts(con, c["ticker"]) if c["market"] == "US" else []
-        pol = policy_dates(evs)
+        facts = eps_facts(con, c["issuer_id"]) if c["market"] == "US" else []
+        pol = policy_dates(con, c)
         for cls in ("regular", "variable"):
             E = series(c, evs, cls)
             if len(E) < 4:
@@ -427,18 +444,14 @@ def run_backtest(con, run_id: int, log=print) -> list[dict]:
                 if not has_full_cycle(hist, max(e["anchor"] for e in hist)):
                     continue
                 for pj in project(c, hist, pending, t, facts, cls, base_anchor):
-                    pj |= {"ticker": c["ticker"], "market": c["market"], "cls": cls, "made_at": t, "base_anchor": base_anchor}
+                    pj |= {"issuer_id": c["issuer_id"], "ticker": c["ticker"], "market": c["market"], "cls": cls, "made_at": t,
+                           "base_anchor": base_anchor}
                     pj |= score_against(c, E, pj, base_anchor, pol)
                     allp.append(pj)
     # point-in-time ranges, in made_at order across all companies
     ranges = Ranges()
-    pend: list[tuple[str, tuple, float]] = []
     allp.sort(key=lambda r: r["made_at"])
-    first_seen_of = {}
-    for c in companies():
-        for e in load_events(con, c):
-            if e["anchor"]:
-                first_seen_of[f"{c['ticker']}|{e['cls']}|{e['anchor']}"] = e["first_seen"]
+    first_seen_of = {r["id"]: r["first_seen"] for r in rows(con, "SELECT id, first_seen FROM v_events")}
     for r in allp:
         key = (r["market"], r["model"], r["horizon"])
         w, n = ranges.width(key, r["made_at"])
@@ -447,25 +460,46 @@ def run_backtest(con, run_id: int, log=print) -> list[dict]:
                                f"({r['market']}, {r['horizon']} ahead)" + ("" if n >= 5 else ", too few yet, so a default 10%") + "."]
         if r.get("ape") is not None:
             r["amount_in_range"] = int(r["amount_lo"] - 1e-9 <= r["actual_amount"] <= r["amount_hi"] + 1e-9)
-            ranges.add(key, first_seen_of.get(r.get("actual_ref"), r["actual_anchor"]), r["ape"])
-    con.execute("DELETE FROM projections WHERE mode='backtest'")
+            ranges.add(key, first_seen_of.get(r.get("actual_event_id"), r["actual_anchor"]), r["ape"])
     write_projections(con, run_id, "backtest", allp)
     log(f"backtest: {len(allp)} projections, {sum(1 for r in allp if r['outcome'] == 'scored')} scored")
     return allp, ranges
 
 
-def write_projections(con, run_id: int, mode: str, ps: list[dict]) -> None:
-    cols = ["run_id", "mode", "code_version", "ticker", "market", "cls", "made_at", "base_anchor", "horizon", "model", "chosen",
-            "amount", "amount_lo", "amount_hi", "currency", "anchor_type", "anchor_date", "anchor_lo", "anchor_hi", "record_date",
-            "ex_date", "announce_date", "why", "sources", "actual_amount", "actual_anchor", "actual_status", "actual_ref", "ape",
-            "days_err", "amount_in_range", "date_in_range", "outcome"]
-    data = []
+PROJ_COLS = ["run_id", "mode", "code_version", "issuer_id", "series", "made_at", "base_anchor", "horizon", "model", "chosen",
+             "amount", "amount_lo", "amount_hi", "currency", "anchor_type", "anchor_date", "anchor_lo", "anchor_hi", "record_date",
+             "ex_date", "announce_date", "why", "sources"]
+SCORE_KEYS = ("outcome", "actual_event_id", "actual_amount", "actual_anchor", "actual_status", "ape", "days_err",
+              "amount_in_range", "date_in_range")
+
+
+def write_projections(con, run_id: int, mode: str, ps: list[dict]) -> int:
+    """Insert projections (never updated afterwards) and, for those already resolved, their score.
+    A live projection for the same company, series, day, horizon and model already on record is kept
+    as it was: the first forecast of the day stands."""
+    n = 0
     for p in ps:
-        r = p | {"run_id": run_id, "mode": mode, "code_version": CODE_VERSION,
+        r = p | {"run_id": run_id, "mode": mode, "code_version": CODE_VERSION, "series": p["cls"], "chosen": bool(p["chosen"]),
+                 "amount": money(p["amount"]), "amount_lo": money(p.get("amount_lo")), "amount_hi": money(p.get("amount_hi")),
                  "why": json.dumps(p["why"], ensure_ascii=False), "sources": json.dumps(p["sources"])}
-        data.append(tuple(r.get(k) for k in cols))
-    con.executemany(f"INSERT INTO projections ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})", data)
+        got = con.execute(f"INSERT INTO projections ({','.join(PROJ_COLS)}) VALUES ({','.join(['%s'] * len(PROJ_COLS))}) "
+                          "ON CONFLICT DO NOTHING RETURNING projection_id", tuple(r.get(k) for k in PROJ_COLS)).fetchone()
+        if not got:
+            continue
+        n += 1
+        if p.get("outcome") in ("scored", "cancelled", "suspended"):
+            write_score(con, got["projection_id"], run_id, p)
     con.commit()
+    return n
+
+
+def write_score(con, projection_id: int, run_id: int, s: dict) -> None:
+    v = {k: s.get(k) for k in SCORE_KEYS}
+    v["actual_amount"] = money(v["actual_amount"])
+    for k in ("amount_in_range", "date_in_range"):
+        v[k] = None if v[k] is None else bool(v[k])
+    con.execute(f"INSERT INTO projection_scores (projection_id, run_id, {','.join(SCORE_KEYS)}) "
+                f"VALUES (%s,%s,{','.join(['%s'] * len(SCORE_KEYS))}) ON CONFLICT DO NOTHING", (projection_id, run_id, *v.values()))
 
 
 # --------------------------------------------------------------------------- live projections + ledger scoring
@@ -473,11 +507,11 @@ def write_projections(con, run_id: int, mode: str, ps: list[dict]) -> None:
 
 def run_live(con, run_id: int, ranges: Ranges, log=print) -> int:
     today = date.today().isoformat()
-    con.execute("DELETE FROM projections WHERE mode='live' AND made_at=?", (today,))  # one live set per day
     out = []
-    for c in companies():
+    cos = issuers(con)
+    for c in cos:
         evs = load_events(con, c)
-        facts = eps_facts(con, c["ticker"]) if c["market"] == "US" else []
+        facts = eps_facts(con, c["issuer_id"]) if c["market"] == "US" else []
         for cls in ("regular", "variable"):
             E = series(c, evs, cls)
             hist, pending, known = known_history(E, today)
@@ -489,28 +523,30 @@ def run_live(con, run_id: int, ranges: Ranges, log=print) -> int:
             for pj in project(c, hist, pending, today, facts, cls, base_anchor):
                 key = (c["market"], pj["model"], pj["horizon"])
                 w, n = ranges.width(key, today)
-                pj |= {"ticker": c["ticker"], "market": c["market"], "cls": cls, "made_at": today, "base_anchor": base_anchor,
+                pj |= {"issuer_id": c["issuer_id"], "ticker": c["ticker"], "market": c["market"], "cls": cls, "made_at": today,
+                       "base_anchor": base_anchor,
                        "amount_lo": pj["amount"] * (1 - w), "amount_hi": pj["amount"] * (1 + w), "outcome": "open"}
                 pj["why"] = pj["why"] + [f"Amount range ±{w:.1%}: 80th-percentile error of {n} resolved {pj['model']} "
                                          f"backtest forecasts ({c['market']}, {pj['horizon']} ahead)."]
                 out.append(pj)
-    write_projections(con, run_id, "live", out)
-    # score every earlier live projection whose dividend has since become public
+    n_new = write_projections(con, run_id, "live", out)
+    # score every earlier live projection whose dividend has since become public (a new row; the projection is untouched)
     n_scored = 0
-    for c in companies():
+    for c in cos:
         evs = load_events(con, c)
-        pol = policy_dates(evs)
-        for r in rows(con, "SELECT * FROM projections WHERE mode='live' AND ticker=? AND outcome='open' AND made_at<?", (c["ticker"], today)):
+        pol = policy_dates(con, c)
+        for r in rows(con, """SELECT p.*, p.series AS cls FROM projections p WHERE p.mode='live' AND p.issuer_id=%s AND p.made_at<%s
+                              AND NOT EXISTS (SELECT 1 FROM projection_scores s WHERE s.projection_id=p.projection_id)""",
+                      (c["issuer_id"], today)):
             E = series(c, evs, r["cls"])
             s = score_against(c, E, r, r["base_anchor"], pol)
             if s["outcome"] != "open":
                 if s.get("ape") is not None:
                     s["amount_in_range"] = int(r["amount_lo"] - 1e-9 <= s["actual_amount"] <= r["amount_hi"] + 1e-9)
-                sets = ", ".join(f"{k}=?" for k in s)
-                con.execute(f"UPDATE projections SET {sets} WHERE id=?", (*s.values(), r["id"]))
+                write_score(con, r["projection_id"], run_id, s)
                 n_scored += 1
     con.commit()
-    log(f"live: {len(out)} projections made today; {n_scored} earlier live projections newly scored")
+    log(f"live: {n_new} new projections today ({len(out) - n_new} already on record); {n_scored} earlier live projections newly scored")
     return len(out)
 
 
@@ -530,10 +566,20 @@ BOILERPLATE = re.compile(r"no assurance|cannot assure|can be no|may not (?:be ab
 SHARE_CANCEL = re.compile(r"(share|stock)s?\b.{0,60}cancel|cancel\w*.{0,30}(shares|stock)|buy-?back|repurchase|treasury", re.I)
 
 
-def build_signals(con, log=print) -> int:
-    con.execute("DELETE FROM risk_signals")
+def lexicon_version() -> str:
+    import hashlib
+    src = repr([(n, w, rx.pattern) for n, w, rx in RISK_LEXICON]) + BOILERPLATE.pattern + SHARE_CANCEL.pattern
+    return "risk@" + hashlib.sha256(src.encode()).hexdigest()[:10]
+
+
+def build_signals(con, run_id: int | None = None, log=print) -> int:
+    """Scan dividend filings this lexicon version has not scanned yet. Append-only: a changed lexicon is
+    a new version, scanned afresh beside the old one's results."""
+    ver = lexicon_version()
     n = 0
-    for f in rows(con, "SELECT accession, ticker, cik, filing_date FROM filings WHERE mentions_dividend=1 AND sha256 IS NOT NULL"):
+    for f in rows(con, """SELECT f.accession, i.cik FROM filings f JOIN issuers i USING (issuer_id)
+                          WHERE f.mentions_dividend AND NOT EXISTS
+                            (SELECT 1 FROM extractions x WHERE x.accession=f.accession AND x.extractor=%s)""", (ver,)):
         text, _ = sec.filing_text(f["cik"], f["accession"])
         found: dict[str, str] = {}
         for s in split_sentences(text):
@@ -547,20 +593,21 @@ def build_signals(con, log=print) -> int:
                 found[sig] = s[:400]
         for sig, q in found.items():
             w = next(w for name, w, _ in RISK_LEXICON if name == sig)
-            con.execute("INSERT INTO risk_signals VALUES (?,?,?,?,?,?)", (f["accession"], f["ticker"], f["filing_date"], sig, w, q))
+            con.execute("INSERT INTO risk_signals (accession, signal, lexicon_version, weight, quote) VALUES (%s,%s,%s,%s,%s) "
+                        "ON CONFLICT DO NOTHING", (f["accession"], sig, ver, w, q))
             n += 1
+        con.execute("INSERT INTO extractions (accession, extractor, n_statements, run_id) VALUES (%s,%s,%s,%s)",
+                    (f["accession"], ver, len(found), run_id))
         con.commit()
     log(f"risk signals: {n} (filing, signal) pairs")
     return n
 
 
-def adverse_events(c: dict, evs: list[dict]) -> list[tuple[str, str]]:
+def adverse_events(c: dict, evs: list[dict], suspensions: list[str]) -> list[tuple[str, str]]:
     """Cuts, cancellations and suspensions, dated by when they became public."""
-    out = []
+    out = [(d_, "suspension announced") for d_ in suspensions]
     for e in evs:
-        if e["kind"] == "policy" and e["status"] == "suspended":
-            out.append((e["first_seen"], "suspension announced"))
-        if e["status"] == "cancelled" and e["kind"] != "policy":
+        if e["status"] == "cancelled":
             when = next((v["known_at"] for v in e["versions"] if v["change"].startswith("cancel")), e["first_seen"])
             out.append((when, f"{fmt(e['amount'], e['currency'])} dividend cancelled"))
     E = series(c, evs, "regular")
@@ -605,18 +652,18 @@ def score_risk(c: dict, t: str, sigs: list[dict], facts: list[dict], hist: list[
 
 
 def run_risk(con, run_id: int, log=print) -> dict:
-    con.execute("DELETE FROM risk_scores")
     today = date.today().isoformat()
     sig_by = {}
-    for s in rows(con, "SELECT * FROM risk_signals ORDER BY filing_date"):
-        sig_by.setdefault(s["ticker"], []).append(s)
+    for s in rows(con, """SELECT r.*, f.issuer_id, f.filing_date FROM risk_signals r JOIN filings f USING (accession)
+                          WHERE r.lexicon_version=%s ORDER BY f.filing_date""", (lexicon_version(),)):
+        sig_by.setdefault(s["issuer_id"], []).append(s)
     tally = {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
-    for c in companies():
+    for c in issuers(con):
         evs = load_events(con, c)
-        facts = eps_facts(con, c["ticker"]) if c["market"] == "US" else []
-        adverse = adverse_events(c, evs)
+        facts = eps_facts(con, c["issuer_id"]) if c["market"] == "US" else []
+        adverse = adverse_events(c, evs, policy_dates(con, c))
         E = series(c, evs, "regular")
-        sigs = sig_by.get(c["ticker"], [])
+        sigs = sig_by.get(c["issuer_id"], [])
         # quarterly as-of dates inside the scanned windows, until a year before today (so the label is complete)
         for w0, w1 in c["windows"]:
             y, m = d(str(w0)).year, ((d(str(w0)).month - 1) // 3) * 3 + 1
@@ -630,16 +677,16 @@ def run_risk(con, run_id: int, log=print) -> dict:
                     hits = [a for a in adverse if t < a[0] <= shift(t, 365)]
                     flag = level in ("elevated", "high")
                     tally["tp" if flag and hits else "fp" if flag else "fn" if hits else "tn"] += 1
-                    con.execute("INSERT INTO risk_scores VALUES (?,?,?,?,?,?,?,?,?)",
-                                (run_id, "backtest", c["ticker"], t, score, level, json.dumps(details, ensure_ascii=False),
-                                 int(bool(hits)), "; ".join(f"{a[0]}: {a[1]}" for a in hits)))
+                    con.execute("INSERT INTO risk_scores VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                                (run_id, "backtest", c["issuer_id"], t, score, level, json.dumps(details, ensure_ascii=False),
+                                 bool(hits), "; ".join(f"{a[0]}: {a[1]}" for a in hits)))
                 m += 3
                 if m > 12:
                     y, m = y + 1, 1
         hist, _, _ = known_history(E, today)
         score, level, details = score_risk(c, today, sigs, facts, hist)
-        con.execute("INSERT INTO risk_scores VALUES (?,?,?,?,?,?,?,?,?)",
-                    (run_id, "live", c["ticker"], today, score, level, json.dumps(details, ensure_ascii=False), None, None))
+        con.execute("INSERT INTO risk_scores VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (run_id, "live", c["issuer_id"], today, score, level, json.dumps(details, ensure_ascii=False), None, None))
     con.commit()
     log(f"risk backtest: {tally}")
     return tally
@@ -648,8 +695,15 @@ def run_risk(con, run_id: int, log=print) -> dict:
 # --------------------------------------------------------------------------- summary
 
 
-def summarise(con, tally: dict) -> dict:
-    bt = rows(con, "SELECT * FROM projections WHERE mode='backtest' AND outcome IN ('scored','cancelled','suspended')")
+BACKTEST_SQL = """SELECT p.*, i.ticker, i.market, s.outcome, s.ape, s.days_err, s.amount_in_range, s.date_in_range,
+                         s.actual_amount, s.actual_anchor, s.actual_status, s.actual_event_id
+                  FROM projections p JOIN v_issuers i USING (issuer_id)
+                  JOIN projection_scores s ON s.projection_id = p.projection_id AND s.run_id = p.run_id
+                  WHERE p.mode='backtest' AND p.run_id=%s"""
+
+
+def summarise(con, run_id: int, tally: dict) -> dict:
+    bt = rows(con, BACKTEST_SQL, (run_id,))
     out = {"models": [], "chosen_by_market": [], "timing": [], "outcomes": {}, "risk": tally}
     for o in ("scored", "cancelled", "suspended"):
         out["outcomes"][o] = sum(1 for r in bt if r["outcome"] == o and r["chosen"])
@@ -689,17 +743,15 @@ def summarise(con, tally: dict) -> dict:
 
 def run_all(refresh_signals: bool = False, log=print) -> None:
     con = connect()
-    run_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    run_id = con.execute("INSERT INTO eval_runs (run_at, code_version, summary) VALUES (?,?,?)", (run_at, CODE_VERSION, "{}")).lastrowid
-    con.commit()
-    if refresh_signals or not con.execute("SELECT 1 FROM risk_signals LIMIT 1").fetchone():
-        build_signals(con, log)
-    _, ranges = run_backtest(con, run_id, log)
-    run_live(con, run_id, ranges, log)
-    tally = run_risk(con, run_id, log)
-    summary = summarise(con, tally)
-    con.execute("UPDATE eval_runs SET summary=? WHERE id=?", (json.dumps(summary), run_id))
-    con.commit()
-    h = summary["headline"]
+    with Run(con, "predict") as run:
+        build_signals(con, run.id, log)
+        _, ranges = run_backtest(con, run.id, log)
+        run_live(con, run.id, ranges, log)
+        tally = run_risk(con, run.id, log)
+        summary = summarise(con, run.id, tally)
+        con.execute("INSERT INTO eval_summaries (run_id, summary) VALUES (%s, %s)", (run.id, json.dumps(summary)))
+        con.commit()
+        h = summary["headline"]
+        run.summary = {"n": h["n"], "median_ape": h["median_ape"], "timing_coverage": h["timing_coverage"]}
     log(f"chosen-model backtest: n={h['n']} median APE={h['median_ape']:.2%} within 1%={h['within_1pct']:.0%} "
         f"range coverage={h['range_coverage']:.0%} | timing median {h['median_abs_days']} days, window coverage {h['timing_coverage']:.0%}")

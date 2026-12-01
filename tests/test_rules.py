@@ -1,6 +1,6 @@
 """Extractor tests. Sentences are paraphrased from the shapes seen in real filings."""
 
-from fructus.resolve import bday_shift, derive_ex
+from fructus.matcher import bday_shift, derive_ex
 from fructus.rules import extract, find_amounts, find_dates
 
 

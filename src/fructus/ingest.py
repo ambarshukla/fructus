@@ -1,6 +1,13 @@
 """Ingest: list filings in each company's windows, fetch text, screen for dividends, run the rule extractor.
 
-Idempotent: a filing already in the database is skipped unless --refresh. Raw text is cached by sec.py.
+Append-only. A filing already in the database is never fetched or written again: EDGAR submissions are
+immutable once accepted, and the archive keeps the bytes we read (archive.py re-verifies them).
+
+Statements are keyed by (accession, extractor, ordinal). `reextract` runs the CURRENT rule version over
+filings it has not read yet; the statements an older version produced stay, marked superseded, so what
+was believed before a rule change remains on record and the matcher can carry links across.
+
+Raw text is cached by sec.py; nothing here needs the network except `ingest`.
 """
 
 from __future__ import annotations
@@ -9,8 +16,8 @@ import re
 from datetime import datetime, timezone
 
 from . import rules, sec
-from .db import connect
-from .settings import CODE_VERSION, companies
+from .db import Run, connect, migrate, money, rows
+from .settings import CODE_VERSION, RULES_VERSION, companies
 
 US_ITEMS = {"8.01", "2.02", "7.01"}  # other events, results of operations, Reg FD
 # UK filers title their 6-Ks; these titles never carry a dividend declaration.
@@ -22,6 +29,7 @@ UK_NOISE = re.compile(
     re.I,
 )
 DIVIDEND_HINT = re.compile(r"dividend", re.I)
+CONTEXT_BEFORE, CONTEXT_AFTER = 700, 900
 
 
 def wanted(company: dict, f: dict) -> bool:
@@ -35,83 +43,120 @@ def wanted(company: dict, f: dict) -> bool:
     return True
 
 
-def write_rule_statements(con, accession: str, ticker: str, extracted: list) -> int:
-    """Replace a filing's rule statements. Each row records the code version that produced it."""
-    con.execute("DELETE FROM statements WHERE accession=? AND method='rule'", (accession,))
-    for st in extracted:
-        d = st.as_dict()
+def split_kind(kind: str | None) -> tuple[str, str | None]:
+    """The extractors' single `kind` mixes the dividend's type with its slot in the year. Stored apart:
+    'interim' -> ('regular', 'interim'); 'special' -> ('special', None)."""
+    if kind in ("interim", "final"):
+        return "regular", kind
+    if kind in ("regular", "special", "variable"):
+        return kind, None
+    return "unknown", None
+
+
+def store_status(status: str | None) -> str:
+    """'forecast' from an extractor means the COMPANY's own forecast; renamed so it can't be confused
+    with fructus's projections."""
+    return {"forecast": "company_forecast"}.get(status or "mention", status or "mention")
+
+
+def context_of(text: str, quote: str | None) -> str | None:
+    pos = sec.locate(text, quote or "") if text else -1
+    return text[max(0, pos - CONTEXT_BEFORE): pos + CONTEXT_AFTER] if pos >= 0 else None
+
+
+def write_statements(con, *, accession: str, issuer_id: int, known_at, method: str, extractor: str,
+                     items: list[dict], text: str, run_id: int | None, grounded: list[bool | None] | None = None) -> int:
+    """Insert one reading of a filing by one extractor. Returns the number of NEW rows (0 if this
+    extractor already read the filing). Older readings by other versions of the same method are marked
+    superseded."""
+    done = con.execute("INSERT INTO extractions (accession, extractor, n_statements, run_id) VALUES (%s,%s,%s,%s) "
+                       "ON CONFLICT DO NOTHING", (accession, extractor, len(items), run_id)).rowcount
+    if not done:
+        return 0
+    for i, d in enumerate(items, 1):
+        dtype, slot = split_kind(d.get("kind"))
         con.execute(
-            "INSERT INTO statements (accession,ticker,method,kind,status,amount,currency,unit,ex_date,record_date,"
-            "pay_date,quote,grounded,confidence,extractor) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (accession, ticker, "rule", d["kind"], d["status"], d["amount"], d["currency"], d["unit"], d["ex_date"],
-             d["record_date"], d["pay_date"], d["quote"], 1, d["confidence"], f"rules@{CODE_VERSION}"))
-    return len(extracted)
+            """INSERT INTO statements (issuer_id, method, accession, extractor, ordinal, code_version, known_at, dividend_type,
+                   slot, status, amount, currency, unit, ex_date, record_date, pay_date, quote, context, grounded)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (issuer_id, method, accession, extractor, i, CODE_VERSION, known_at, dtype, slot, store_status(d.get("status")),
+             money(d.get("amount")), d.get("currency"), d.get("unit"), d.get("ex_date"), d.get("record_date"),
+             d.get("pay_date"), d.get("quote"), context_of(text, d.get("quote")),
+             grounded[i - 1] if grounded else True))
+    con.execute("""UPDATE statements SET superseded_at = now()
+                   WHERE accession=%s AND method=%s AND extractor<>%s AND superseded_at IS NULL""", (accession, method, extractor))
+    return len(items)
 
 
-def ingest(tickers: list[str] | None = None, refresh: bool = False, log=print) -> dict:
+def ingest(tickers: list[str] | None = None, log=print) -> dict:
     con = connect()
-    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    migrate(con, log)
+    issuer = {r["ticker"]: r for r in rows(con, "SELECT issuer_id, ticker, cik FROM v_issuers")}
     summary = {}
-    for c in companies():
-        if tickers and c["ticker"] not in tickers:
-            continue
-        listed = sec.filings(c["cik"], c["form"], c["windows"])
-        if c["market"] == "US":
-            # periodic reports carry declarations some issuers never put in an 8-K
-            for form in ("10-Q", "10-K"):
-                listed += sec.filings(c["cik"], form, c["windows"])
-            listed.sort(key=lambda f: f["filing_date"])
-        todo = [f for f in listed if wanted(c, f)]
-        have = {r[0] for r in con.execute("SELECT accession FROM filings WHERE ticker=?", (c["ticker"],))}
-        n_new = n_div = n_stmt = 0
-        for f in todo:
-            if f["accession"] in have and not refresh:
+    with Run(con, "ingest") as run:
+        for c in companies():
+            if tickers and c["ticker"] not in tickers:
                 continue
-            try:
-                text, digest = sec.filing_text(c["cik"], f["accession"])
-            except Exception as e:  # keep going; one bad document shouldn't stop the run
-                log(f"  ! {c['ticker']} {f['accession']}: {e}")
-                continue
-            mentions = bool(DIVIDEND_HINT.search(text))
-            # extract BEFORE opening the write transaction: on a large annual report this takes seconds,
-            # and holding the lock that long blocks the API and a concurrent LLM run
-            extracted = rules.extract(text, c["market"]) if mentions else []
-            raw = sec.submission(c["cik"], f["accession"])   # archived by filing_text on first fetch
-            now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-            con.execute(
-                "INSERT OR REPLACE INTO filings (accession,ticker,cik,form,filing_date,accepted_at,title,url,sha256,n_chars,"
-                "mentions_dividend,fetched_at,raw_bytes,raw_verified,archived_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (f["accession"], c["ticker"], c["cik"], f["form"], f["filing_date"], f["accepted_at"],
-                 f["title"] or f["items"], f["url"], digest, len(text), int(mentions), now,
-                 len(raw) if raw else None, (int(sec.sha256(raw) == digest) if raw else None), now if raw else None),
-            )
-            n_new += 1
-            if mentions:
-                n_div += 1
-                n_stmt += write_rule_statements(con, f["accession"], c["ticker"], extracted)
-            con.commit()
-        summary[c["ticker"]] = {"listed": len(listed), "screened": len(todo), "fetched": n_new,
-                                "mention_dividend": n_div, "statements": n_stmt}
-        log(f"{c['ticker']:6} listed={len(listed):4} screened={len(todo):4} fetched={n_new:4} "
-            f"dividend_docs={n_div:4} statements={n_stmt:4}")
-    con.execute("INSERT INTO runs (step, started_at, finished_at, detail) VALUES (?,?,?,?)",
-                ("ingest", started, datetime.now(timezone.utc).isoformat(timespec="seconds"), str(summary)))
-    con.commit()
+            iid = issuer[c["ticker"]]["issuer_id"]
+            listed = sec.filings(c["cik"], c["form"], c["windows"])
+            if c["market"] == "US":
+                # periodic reports carry declarations some issuers never put in an 8-K
+                for form in ("10-Q", "10-K"):
+                    listed += sec.filings(c["cik"], form, c["windows"])
+                listed.sort(key=lambda f: f["filing_date"])
+            todo = [f for f in listed if wanted(c, f)]
+            have = {r["accession"] for r in rows(con, "SELECT accession FROM filings WHERE issuer_id=%s", (iid,))}
+            n_new = n_div = n_stmt = 0
+            for f in todo:
+                if f["accession"] in have:
+                    continue
+                try:
+                    text, digest = sec.filing_text(c["cik"], f["accession"])
+                except Exception as e:  # keep going; one bad document shouldn't stop the run
+                    log(f"  ! {c['ticker']} {f['accession']}: {e}")
+                    continue
+                mentions = bool(DIVIDEND_HINT.search(text))
+                extracted = [s.as_dict() for s in rules.extract(text, c["market"])] if mentions else []
+                raw = sec.submission(c["cik"], f["accession"])   # archived by filing_text on first fetch
+                now = datetime.now(timezone.utc)
+                con.execute(
+                    """INSERT INTO filings (accession, issuer_id, form, filing_date, accepted_at, title, items, url, sha256, n_chars,
+                           mentions_dividend, fetched_at, raw_bytes, raw_verified, archived_at)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING""",
+                    (f["accession"], iid, f["form"], f["filing_date"], f["accepted_at"], f["title"] or None, f["items"] or None,
+                     f["url"], digest, len(text), mentions, now, len(raw) if raw else None,
+                     (sec.sha256(raw) == digest) if raw else None, now if raw else None))
+                n_new += 1
+                if mentions:
+                    n_div += 1
+                    n_stmt += write_statements(con, accession=f["accession"], issuer_id=iid, known_at=f["accepted_at"],
+                                               method="rule", extractor=RULES_VERSION, items=extracted, text=text, run_id=run.id)
+                con.commit()   # one filing = one unit of work
+            summary[c["ticker"]] = {"listed": len(listed), "screened": len(todo), "fetched": n_new,
+                                    "mention_dividend": n_div, "statements": n_stmt}
+            log(f"{c['ticker']:6} listed={len(listed):4} screened={len(todo):4} new={n_new:4} "
+                f"dividend_docs={n_div:4} statements={n_stmt:4}")
+        run.summary = {"new_filings": sum(s["fetched"] for s in summary.values()),
+                       "new_statements": sum(s["statements"] for s in summary.values())}
     return summary
 
 
-def reparse(log=print) -> int:
-    """Re-run the rule extractor over cached text (after improving rules). No network."""
+def reextract(log=print) -> int:
+    """Run the current rule version over every dividend filing it has not read yet. No network.
+    After a change to rules.py this reads everything again; otherwise it does nothing."""
     con = connect()
-    cos = {c["ticker"]: c for c in companies()}
+    todo = rows(con, """SELECT f.accession, f.issuer_id, f.accepted_at, i.cik, i.market FROM filings f JOIN issuers i USING (issuer_id)
+                        WHERE f.mentions_dividend AND NOT EXISTS
+                          (SELECT 1 FROM extractions x WHERE x.accession=f.accession AND x.extractor=%s)
+                        ORDER BY f.accepted_at""", (RULES_VERSION,))
     n = 0
-    # commit per filing: one long transaction would lock out a concurrent ingest or LLM run
-    for f in con.execute("SELECT accession, ticker, cik FROM filings WHERE mentions_dividend=1").fetchall():
-        text, _ = sec.filing_text(f["cik"], f["accession"])
-        extracted = rules.extract(text, cos[f["ticker"]]["market"])
-        n += write_rule_statements(con, f["accession"], f["ticker"], extracted)
-        con.commit()
-    log(f"reparsed: {n} rule statements")
-    from .llm import rereview
-    rereview(con, log)
+    with Run(con, "reextract") as run:
+        for f in todo:
+            text, _ = sec.filing_text(f["cik"], f["accession"])
+            items = [s.as_dict() for s in rules.extract(text, f["market"])]
+            n += write_statements(con, accession=f["accession"], issuer_id=f["issuer_id"], known_at=f["accepted_at"],
+                                  method="rule", extractor=RULES_VERSION, items=items, text=text, run_id=run.id)
+            con.commit()
+        run.summary = {"extractor": RULES_VERSION, "filings": len(todo), "statements": n}
+    log(f"reextract: {RULES_VERSION} read {len(todo)} filings, {n} statements")
     return n

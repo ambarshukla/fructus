@@ -31,7 +31,8 @@
       <p class="muted" style="margin:6px 0">In Germany the board proposes and the AGM decides: the amount is not final until the vote. SAP's annual proposals, from the filings.</p>
       <a href="/company/SAP">SAP →</a> · <a href="/markets">compare markets</a></div>
     <div class="card"><b>Rules vs LLM vs human</b>
-      <p class="muted" style="margin:6px 0">Where the rule extractor and the local LLM disagree, a person decides. Neither is always right: see who caught what.</p>
+      <p class="muted" style="margin:6px 0">Where the rule extractor and the local LLM disagree, a person decides. So do statements the matcher
+        can't place with confidence: several candidate dividends, a revised amount, or a conflict with a dividend already paid.</p>
       <a href="/review?">Review queue →</a></div>
     <div class="card"><b>Suspended</b>
       <p class="muted" style="margin:6px 0">Boeing suspended its dividend in March 2020; Intel cut in 2023 and suspended in 2024. Naive forecasts can't see these coming, which is the point.</p>
@@ -40,7 +41,14 @@
 
   <div id="markets"></div>
 
-  <h2>Baseline forecast accuracy (US regular dividends)</h2>
+  <h2>How each statement was matched</h2>
+  <p class="sub">Every statement read from a filing is matched once, in the order it became public: linked to an existing
+    dividend (which keeps its permanent id), made a new one, or sent to a person when the matcher isn't confident.
+    Nothing is ever deleted and rebuilt.</p>
+  <div class="card" style="max-width:640px"><table id="matching"><thead><tr><th>Outcome</th><th>Rule</th><th class="num">Statements</th></tr></thead>
+    <tbody></tbody></table></div>
+
+  <h2>Backtest accuracy by model (all markets)</h2>
   <p class="sub">Point-in-time backtest: each forecast uses only what had been filed by the date it was made.
     Median absolute % error, and share of forecasts within 1% of the declared amount. Split-adjusted.</p>
   <div class="card" style="max-width:640px"><table id="acc"><thead><tr><th>Model</th><th>Horizon</th><th class="num">n</th>
@@ -63,6 +71,11 @@ Promise.all([api("/api/companies"), api("/api/status"), api("/api/accuracy")]).t
   $("#markets").innerHTML = Object.entries(byMarket).map(([m, list]) => `
     <h2>${MARKET_NAME[m]} <span class="muted" style="font-weight:400;font-size:13px">· ${list[0].form}${m === "US" ? " + 10-Q/10-K" : ""}</span></h2>
     <div class="grid">${list.map(card).join("")}</div>`).join("");
+
+  const OUT = { linked: "linked to an existing dividend", created: "a new dividend", review: "sent to a person", policy: "a suspension (policy)",
+    historical: "a past dividend, only quoted", ignored: "no usable fact (e.g. undated mention)" };
+  $("#matching tbody").innerHTML = st.matching.map((m) => `<tr><td>${OUT[m.outcome] ?? m.outcome}</td>
+    <td class="mono">${esc(m.rule)}</td><td class="num">${n(m.n)}</td></tr>`).join("") || `<tr><td colspan=3 class="muted">Nothing matched yet.</td></tr>`;
 
   $("#acc tbody").innerHTML = acc.map((a) => `<tr><td>${a.model.replace("_", " ")}</td><td>${a.horizon} ahead</td>
     <td class="num">${a.n}</td><td class="num">${(a.median_ape * 100).toFixed(2)}%</td>

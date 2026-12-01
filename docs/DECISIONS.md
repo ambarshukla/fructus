@@ -19,7 +19,7 @@ The LLM is used only where rules are weak, must quote its source (checked verbat
 filing), and can't change an event without a reviewer's decision. The comparison between the two
 extractors is itself a quality signal.
 
-## D-004 SQLite, not DuckDB
+## D-004 SQLite, not DuckDB (superseded by D-021)
 The API reads while the pipeline writes. DuckDB holds a single-writer lock on the file across
 processes, and SQLite in WAL mode doesn't. The data is small (thousands of rows).
 
@@ -115,3 +115,75 @@ stable natural key (company + kind + pay/record date) is the next lineage step.
 ## D-011 Pinned dependency versions
 The development machine's application-control policy only allows certain compiled wheels
 (pydantic-core in particular) to load. Versions are pinned to ones known to work.
+
+## D-017 Append-only: the database is treated as production
+Before v2, `resolve` deleted every event and version and rebuilt them on each run, so "event #N"
+meant nothing from one run to the next, and a reparse orphaned past review decisions (19 of the 53
+statement ids `review` pointed at no longer existed). From v2 nothing is deleted and re-inserted:
+- **Facts** (filings, statements, XBRL facts) are written once, keyed by their source
+  (accession + extractor version + position). A new extractor version adds a second reading beside
+  the first and marks the first `superseded`; both stay.
+- **Identity**: an event gets a permanent id the first time it is seen. Later filings are linked to
+  it as versions; nothing moves it.
+- **Derived results** (checks, backtests, risk scores, eval summaries) are appended under the run
+  that produced them, and pages read the latest run. A forecast is written once; its score is a
+  separate row added later (`projection_scores`), so the ledger can show the prediction was not touched.
+- **Human decisions** are appended. Deciding again replaces the decision in force; both stay.
+- The only cached state that is updated is an event's current state, recomputed in the same
+  transaction as each new version (D-018).
+The database enforces it too: the runtime roles have no DELETE or TRUNCATE (D-021).
+
+## D-018 Incremental matching with a confidence threshold and a person for the rest
+New statements (no row in `match_log`) are matched in the order they became public. Strongest rule
+first: same pay/record date (1.0); fills an undated proposal of the same amount (0.9); same class,
+currency and amount within the issuer's **match window** (0.85). Two or more candidates, a revised
+amount, or a conflict go to the review queue instead. Scores at or above 0.75 link automatically.
+- **The window comes from the issuer's own cadence**: a third of the median gap between its regular
+  dividends, kept between 21 and 75 days (about 30 days for quarterly payers, 60 for semi-annual), unless
+  overridden per company. A dividend moving within its window is the same dividend; the next one is
+  outside it.
+- **The first load is the live process replayed**, oldest filing first. No separate bulk path.
+- **An event's state is a fold of its versions in knowledge-time order**, so an older filing ingested
+  late slots into the history where it belongs rather than overwriting the newer figure.
+- **Nothing is merged or split automatically.** A reviewer links, creates or ignores; a mistaken link
+  is retracted (a `retracted` version), never deleted.
+First replay: 1,616 statements; 477 linked, 311 events created, 49 suspensions, 724 with no usable fact,
+3 historical mentions, 29 to review. v1 produced 309 events from the same statements. Of the 29,
+16 are "cancellations" that are really share cancellations or buybacks (which v1 had applied
+automatically as dividend cancellations), 9 are approvals of an annual total against a quarterly
+interim, and 4 are genuine revisions (a forecast later declared at a different amount).
+
+## D-019 A paid dividend is closed
+Can a paid dividend's history change? Its facts almost never do; what changes is what we know:
+late discovery (an old filing read now), corrections (8-K/A, XBRL restatements), the per-ADS amount
+fixed at the payment-date FX rate, and splits (a presentation change). Cancellation after the
+ex-date really happens (HSBC, 2020), so the ex-date is not the line; the pay date is. Rule: an event
+whose pay date is more than 7 days before a statement became public is **closed**. A statement that
+agrees with it is linked as a confirmation. One that disagrees goes to review; if it is only quoting
+the past (a mention), it is set aside as `historical`. A disagreement fully explained by a known split
+is linked as `restated_for_split` and does not change the amount.
+
+## D-020 Reference data: issuers keyed on CIK, securities on FIGI
+Tickers change (FB → META) and were the join key in every v1 table. Issuers are now keyed on the SEC
+CIK; each has one primary security (the US-traded line: common stock or ADR) with its OpenFIGI
+listing, composite and share-class FIGIs. A ticker OpenFIGI cannot map is stored as `not_found`, not an
+error: WBA is the one today (taken private in 2025). Splits are their own table with a source; the
+split-adjusted amount is computed when read, never stored over the original.
+
+## D-021 Postgres, three roles, one production database
+Replaces D-004. Postgres gives exact NUMERIC money, real DATE / TIMESTAMPTZ types (the EDGAR acceptance
+timestamp is now the knowledge time, so two filings on one day are ordered correctly), CHECK
+constraints on every enum-like column, enforced foreign keys, JSONB, and safe concurrent writes from
+the pipeline and the API. Migrations are numbered SQL files applied once and checksummed; editing an
+applied one is an error. In production the database lives inside the host's existing Postgres
+(memory is the host's constraint), with three roles: an owner that runs migrations, and pipeline and
+web roles that cannot DELETE or TRUNCATE. The v1 SQLite file was read once (`pipeline import-v1`) for
+what can't be rebuilt from the raw archive: the filing register, the 23 LLM readings, XBRL facts and
+the 22 Nov live forecasts; everything else was rebuilt from the archive through the normal pipeline.
+
+## D-022 Hosting: the site on the host, the pipeline on the laptop
+The raw archive (several GB) and the local LLM stay on the laptop; only the web app (about 140 MB)
+runs on the host. The pipeline writes to the production database through an SSH tunnel, so there is
+one copy of the truth and no dump-and-replace. Without the archive, filing pages show the passage
+stored with each statement and link documents to sec.gov. Code deploys on merge to `main` through a
+forced-command SSH key that can only run a fixed script on the host.

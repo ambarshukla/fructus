@@ -1,0 +1,11 @@
+.venv/
+data/
+random_research/
+.env
+.env.*
+CLAUDE.md
+.git/
+.pytest_cache/
+.ruff_cache/
+**/__pycache__/
+tests/
