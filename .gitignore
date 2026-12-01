@@ -8,3 +8,6 @@ __pycache__/
 
 # fetched filings and the local database are rebuilt by the pipeline
 data/
+
+# local research material, never committed
+random_research/
