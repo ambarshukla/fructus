@@ -648,8 +648,20 @@ def adverse_events(c: dict, evs: list[dict], suspensions: list[str]) -> list[tup
     firm = [x for x in E if x["status"] in ("paid", "declared") and x["split_adj_amount"]]
     p = periods_per_year([x | {"anchor": x["anchor"]} for x in firm]) if len(firm) > 2 else 1
     for i in range(1, len(firm)):
-        prev = firm[i - p] if (p in (1, 2) and i >= p) else firm[i - 1]
-        if firm[i]["split_adj_amount"] < 0.9 * prev["split_adj_amount"]:
+        if p in (1, 2):
+            prevs = [firm[i - p] if i >= p else firm[i - 1]]
+        else:
+            # Quarterly payers that top up the last quarter (KB, Shinhan, HSBC: 400, 400, 400, 865, then 525 a quarter)
+            # are compared with the quarter before AND the same quarter a year before: dropping back from a year-end
+            # top-up to an ordinary quarter is not a cut. A real cut is below both (Intel 0.365 -> 0.125).
+            prevs = [firm[i - 1]] + ([firm[i - p]] if i >= p else [])
+            # In the first year there is no same quarter before; a top-up is then told by its coming back a year later
+            # (HSBC 2025: 0.36, 0.10, 0.10, 0.10, 0.45). Looking ahead is fair here: these are the backtest's outcomes,
+            # what happened, not anything a forecast is made from.
+            if i < p and i - 1 + p < len(firm) and firm[i - 1 + p]["split_adj_amount"] >= 0.9 * firm[i - 1]["split_adj_amount"]:
+                continue
+        if all(firm[i]["split_adj_amount"] < 0.9 * q["split_adj_amount"] for q in prevs):
+            prev = prevs[0]
             out.append((firm[i]["first_seen"], f"cut: {fmt(prev['split_adj_amount'], firm[i]['currency'])} → {fmt(firm[i]['split_adj_amount'], firm[i]['currency'])}"))
     return sorted(set(out))
 

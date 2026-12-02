@@ -518,3 +518,45 @@ figure one payment or a year's total.
   every page now fits the screen. Two pages overflowed sideways: below 960 px the company page's grid column took the
   events table's full width (`1fr` keeps an automatic minimum; now `minmax(0, 1fr)`, so the table scrolls in its own
   box), and the overview's matching table now scrolls in its card. Event dates no longer break at the hyphen.
+
+## D-034 What a table, an aside and a year-end top-up really say
+
+The three small items D-033 left open, each a case of reading too little or too much into one line.
+
+- **Part-year tables.** TotalEnergies' July and October releases tabulate the current fiscal year's interims so far
+  ("Dividend 2021 | First interim | Second interim | Amount | ... | Set date | ... | Ex-dividend date | ... | Payment
+  date | ..."). The fiscal-year table parser now reads one to four columns, always in the company's order (first,
+  second, third interim, final); any other order is not this table. It is the only record of the FY2021 first interim
+  (set in April 2021, before the scan window; paid 1 Oct 2021), now an event first seen 29 Jul 2021. Table rows only add
+  what no sentence said: where the Board's own sentence ("the Board of Directors decided to set the second interim
+  dividend ... at 0.66 euro") describes the same dividend, the sentence stays the evidence.
+- **The part a figure leaves out.** KB's year-end declaration "a cash dividend of KRW 2,190 per common share (excluding
+  the quarterly dividend amount of KRW 750 per common share that has already been paid) for a total dividend amount of
+  KRW 853,299,193,650" read as two dividends, and the year-total rule (D-033) set the 2,190 aside because of "total
+  dividend amount". Now the amount right after "excluding the ... dividend amount of" is not read, and a figure that says
+  what it excludes is the rest of the year, not the year. For Korean issuers "per share as of June 30, 2021" is the
+  record date (elsewhere "as of" is a balance date, so KR only). Together: event 174, which showed a KRW 750 "final"
+  with no dates, is merged into the real FY2021 year-end (KRW 2,190, record date 31 Dec 2021, first seen 8 Feb 2022);
+  the KRW 750 interim, reported only after it was paid, is history. KB's FY2022 year-end is first seen when it was
+  declared (7 Feb 2023), not on a November 2022 mention of the 2021 interim.
+- **A subsidiary named one sentence back.** "The New Resolution declared a cash dividend of KRW 334" refers to the
+  sentence before, which names KB Securities as a wholly-owned subsidiary. A sentence that only refers back ("The New
+  Resolution", "This declaration") is skipped when one of the two fragments before it names a subsidiary payer.
+- **A year total that includes a special.** "dividend for fiscal year 2022 (ordinary plus special) would be EUR 3.81"
+  is a total even though it mentions a special; specials are otherwise still their own payment.
+- **Year-end top-ups are not cuts.** The risk backtest's outcomes compared each payment with the one before, so a
+  quarterly payer that tops up the last quarter (Shinhan: 400, 400, 400, 865, then 525 a quarter; KB; HSBC) "cut" its
+  dividend every spring. A quarterly payer's cut must now be below both the quarter before and the same quarter a year
+  before (Intel 0.365 -> 0.125 is). In the first year of data there is no year-ago quarter; a top-up is then told by its
+  coming back a year later (HSBC 2025). Looking ahead is fair here: these are the backtest's outcomes, not inputs to a
+  forecast. Seven false cuts go (KB x3, Shinhan x2, HSBC x2); BP, GE, Shell and Intel's real cuts stay.
+- **Gaps between dividends** count an undated XBRL quarter at its quarter end: Meta's 2026 quarters, declared but with
+  dates never filed, made the check ask "344 days with no dividend event ... suspension?". Four GE warnings of the same
+  kind go too (GE's USD 0.01 quarters, 2019-2024, are known from XBRL).
+- **Not changed**: KB's and Shinhan's February "declare ... subject to shareholder approval" stays read as approved.
+  Read as proposed, a year-end with no later approval on file (KB FY2023, paid April 2024) would show "proposed" forever.
+- **Rehearsed** on a copy of production after D-033: 1 event created (TotalEnergies' Oct 2021 interim) and 1 (KB's FY2021
+  year-end) into which the KRW 750 event is merged; a second `match` changes nothing. Reading-level diff over all 1,601
+  filings: 16 readings, each checked. Risk backtest tp/fp/fn/tn 51/65/32/280 -> 48/68/17/295 (the false cuts were
+  counted as warnings "predicted"; 15 fewer misses). Forecast backtest n=510 -> 518, median error 0.84% -> 0.89%: KB and
+  TotalEnergies each have one more year of real history to be scored on.

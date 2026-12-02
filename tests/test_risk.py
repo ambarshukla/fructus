@@ -45,3 +45,27 @@ def test_a_buyback_approval_is_not_a_regulator_restriction():
     # a regulator asking for restraint still counts
     assert "regulator" in sentence_signals("The European Central Bank recommended that banks refrain from paying dividends until further notice.")
     assert "regulator" in sentence_signals("The ECB recommended that banks refrain from paying dividends until further notice.")
+
+
+def _quarters(amounts: list[float], start_year: int = 2022) -> list[dict]:
+    out = []
+    for i, a in enumerate(amounts):
+        y, q = start_year + i // 4, i % 4
+        anchor = f"{y}-{('03-31', '06-30', '09-30', '12-31')[q]}"
+        out.append({"cls": "regular", "anchor": anchor, "currency": "KRW", "status": "paid", "amount": a,
+                    "split_adj_amount": a, "first_seen": anchor, "n_versions": 1, "versions": []})
+    return out
+
+
+def test_dropping_back_from_a_year_end_top_up_is_not_a_cut():
+    from fructus.predict import adverse_events
+    c = {"market": "KR"}
+    # Shinhan: three quarters of 400 and a year-end of 865, then 525 a quarter (the year's total rose)
+    assert adverse_events(c, _quarters([400, 400, 400, 865, 525, 525, 525, 525]), []) == []
+    # HSBC from its first year in the data: the top-up comes back a year later, so 0.36 -> 0.10 was no cut
+    assert adverse_events(c, _quarters([0.36, 0.10, 0.10, 0.10, 0.45, 0.10]), []) == []
+    # a real cut is below the quarter before AND the same quarter a year before (Intel 0.365 -> 0.125)
+    cut = adverse_events(c, _quarters([0.365, 0.365, 0.365, 0.365, 0.365, 0.125, 0.125]), [])
+    assert len(cut) == 1 and cut[0][0] == "2023-06-30" and cut[0][1].startswith("cut:")
+    # ... also in the first year, when no top-up comes back
+    assert len(adverse_events(c, _quarters([0.47, 0.16, 0.16, 0.16, 0.16]), [])) == 1

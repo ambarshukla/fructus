@@ -225,3 +225,15 @@
   matches the one before it and a second `match` changes nothing.
 - Phone width checked at a true 390 px on all eight pages: the company page and the overview no longer scroll sideways.
 - Production sequence for this change: `reextract match compare checks predict` (no migration).
+
+## 2026-12-02 (late night): part-year tables, excluded amounts, year-end top-ups (D-034)
+
+- D-033 deployed to production (data steps identical to the rehearsal, box rebuilt).
+- Extractor: TotalEnergies' part-year interim tables (one to four columns), with the Board's sentence kept as the
+  evidence where both exist; "excluding the ... dividend amount of KRW 750" is not a dividend; KR "per share as of
+  <date>" is the record date; a sentence that refers back to a subsidiary's resolution is skipped.
+- Matcher: a figure that says what it excludes is not a year total; "ordinary plus special" is.
+- Risk backtest: a quarterly payer's cut must be below the quarter before and the same quarter a year before.
+- Checks: undated XBRL quarters count at their quarter end in the gap check (Meta, GE).
+- Rehearsed on a copy of production; production sequence: `reextract match compare checks predict` (no migration),
+  then the box rebuild so the deployed commit matches main (no page changed).
