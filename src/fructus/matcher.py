@@ -124,6 +124,13 @@ ANNUAL_TOTAL = re.compile(r"\bfor (?:the |that |its )?(?:(?:19|20)\d\d\s+)?(?:fi
                           r"|\b(?:19|20)\d\d financial statements\b", re.I)
 
 
+ORDINARY_PLUS_SPECIAL = re.compile(r"\bordinary\s+(?:plus|and)\s+special\b", re.I)
+
+# a figure that says what it leaves out is the rest of the year, not the year: "a cash dividend of KRW 2,190 per common
+# share (excluding the quarterly dividend amount of KRW 750 per common share that has already been paid) for a total
+# dividend amount of KRW 853,299,193,650" (KB's year-end dividend, whose "total" is the money paid out)
+EXCLUDES_PAID = re.compile(r"\bexcluding\b[^)]{0,120}\balready (?:been )?paid\b", re.I)
+
 AGM = re.compile(r"\bshareholders\W{0,2}s?\W? (?:general )?meeting\b|\bgeneral meeting\b|\bAGM\b", re.I)
 
 
@@ -336,12 +343,17 @@ class Issuer:
 
     def annual_total(self, s: dict) -> bool:
         """An undated, slot-less figure for a whole year, at a company that pays interims: a total, not a dividend."""
-        return (self.pays_interims and s["method"] in ("rule", "llm") and s["slot"] is None and s["dividend_type"] != "special"
+        quote = s.get("quote") or ""
+        return (self.pays_interims and s["method"] in ("rule", "llm") and s["slot"] is None
+                # a special is its own payment, unless the figure is the year's sum: "dividend for fiscal year 2022
+                # (ordinary plus special) would be EUR 3.81/share" (TotalEnergies)
+                and (s["dividend_type"] != "special" or ORDINARY_PLUS_SPECIAL.search(quote))
                 and not (s["pay_date"] or s["record_date"] or s["ex_date"]) and s["status"] in ("proposed", "approved", "mention")
-                and bool(ANNUAL_TOTAL.search(s.get("quote") or "")
+                and not EXCLUDES_PAID.search(quote)
+                and bool(ANNUAL_TOTAL.search(quote)
                          # what an AGM approves at an interim payer is the year (a final is named as one): "The
                          # Shareholders' Meeting of May 29, 2026 approved the distribution of an ordinary dividend at EUR 3.40"
-                         or (s["status"] == "approved" and AGM.search(s.get("quote") or ""))))
+                         or (s["status"] == "approved" and AGM.search(quote))))
 
     def match(self, s: dict) -> str:
         if self.annual_total(s):   # before carry: a total once linked as a dividend is let go on the next re-read

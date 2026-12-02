@@ -130,6 +130,45 @@ def test_fiscal_year_timetable():
     assert len([g for g in got if g[0] == "interim"]) == 3
 
 
+def test_part_year_timetable_and_the_boards_own_sentence():
+    # TotalEnergies' July 2021 release: the first interim was set in April, before the scan window opened, and this table
+    # is its only record. The second interim also has the Board's sentence, which stays the evidence for it.
+    t = ("Furthermore, on July 28, 2021 the Board of Directors decided to set the second interim dividend for the fiscal year "
+         "2021 at 0.66 euro per share, equal to the first interim dividend. This second interim dividend will be paid in cash "
+         "on January 13, 2022 (the ex-dividend date will be January 3, 2022). ​ ​ | ​ | ​ | ​ | ​ | Dividend 2021 | | First "
+         "interim | | Second interim | Amount | ​ | € 0.66 | ​ | € 0.66 | Set date | ​ | April 28, 2021 | ​ | July 28, 2021 | "
+         "Ex-dividend date | ​ | September 21, 2021 | ​ | January 3, 2022 | Payment date | ​ | October 1, 2021 | ​ | "
+         "January 13, 2022 | ​ Earnings per share in Euro")
+    got = {x.pay_date: (x.kind, x.amount, x.ex_date, x.quote[:12]) for x in extract(t, "FR") if x.pay_date}
+    assert got["2021-10-01"] == ("interim", 0.66, "2021-09-21", "Dividend 202")
+    assert got["2022-01-13"][3] == "Furthermore,"
+    assert len(got) == 2
+    # columns out of the company's order are not this table
+    assert not [x for x in extract("Dividend 2021 | Second interim | First interim | Amount | € 0.66 | € 0.66 | "
+                                   "Ex-dividend date | September 21, 2021 | January 3, 2022 | Payment date | "
+                                   "October 1, 2021 | January 13, 2022 |", "FR") if x.pay_date]
+
+
+def test_the_part_a_figure_leaves_out_and_korean_record_dates():
+    t = ("On February 8, 2022, the board of directors of KB Financial Group passed a resolution to declare a cash dividend "
+         "of KRW 2,190 per common share (excluding the quarterly dividend amount of KRW 750 per common share that has "
+         "already been paid) for a total dividend amount of KRW 853,299,193,650, subject to shareholder approval.")
+    assert [x.amount for x in extract(t, "KR")] == [2190.0]
+    t = ("KB Financial Group, for the first time in its history, announced a quarterly dividend of Won 750 per share as "
+         "of June 30, 2021.")
+    assert [x.record_date for x in extract(t, "KR")] == ["2021-06-30"]
+    assert [x.record_date for x in extract(t, "US")] == [None]   # elsewhere "as of" is a balance date
+
+
+def test_a_subsidiary_named_in_the_sentence_before():
+    t = ("On March 6, 2023, KB Financial Group disclosed that the board of directors of KB Securities Co., Ltd. "
+         "(“KB Securities”), a wholly-owned subsidiary of KB Financial Group, passed a new resolution on March 6, "
+         "2023 (the “New Resolution”) to amend its previous declaration of cash dividends.\n"
+         "The New Resolution declared a cash dividend of KRW 334 per common share for a total dividend amount of KRW 100 "
+         "billion, subject to shareholder approval.")
+    assert extract(t, "KR") == []
+
+
 def test_final_announced_with_its_timetable():
     t = ("Consequently, taking into account the three interim dividends of 0.74 €/share previously decided by the Board of "
          "Directors, the final dividend for fiscal year 2023 will be 0.79 €/share.\nSubject to approval at the Shareholders'\n"

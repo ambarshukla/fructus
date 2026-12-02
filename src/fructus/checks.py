@@ -76,15 +76,18 @@ def _coverage(con, c: dict, evs: list[dict]) -> list[tuple]:
     """Gaps: a long stretch with no dividend event after the company started paying. Either real
     (suspension) or a source gap; the check can't tell which, but a suspension nearby suggests real."""
     out = []
-    dated = sorted((e for e in evs if (e["pay_date"] or e["record_date"]) and e["status"] != "forecast"),
-                   key=lambda e: e["pay_date"] or e["record_date"])
+    # an undated quarter known from XBRL (declared in that quarter, dates never filed) counts at its quarter end: without
+    # it Meta's 2026 quarters were "344 days with no dividend event ... suspension?"
+    def when(e: dict) -> str | None:
+        return e["pay_date"] or e["record_date"] or e["quarter_end"]
+    dated = sorted((e for e in evs if when(e) and e["status"] != "forecast"), key=when)
     policy = rows(con, "SELECT (first_known_at AT TIME ZONE 'America/New_York')::date AS first_seen, action FROM policy_actions WHERE issuer_id=%s AND withdrawn_at IS NULL",
                   (c["issuer_id"],))
     today = date.today().isoformat()
     limit = 200 if c["market"] == "US" else 400
     for a, b in zip(dated, dated[1:] + [None]):
-        start = a["pay_date"] or a["record_date"]
-        end = (b["pay_date"] or b["record_date"]) if b else today
+        start = when(a)
+        end = when(b) if b else today
         gap = (date.fromisoformat(end) - date.fromisoformat(start)).days
         if gap > limit:
             if not any(lo <= start and end <= hi for lo, hi in c["windows"]):

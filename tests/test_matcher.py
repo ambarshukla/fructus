@@ -388,6 +388,17 @@ def test_year_total_at_an_interim_payer_is_not_a_dividend():
     assert Issuer.annual_total(interim_payer, total) and Issuer.annual_total(interim_payer, agm)
     assert not Issuer.annual_total(interim_payer, final)            # a final is a payment
     assert not Issuer.annual_total(annual_payer, total)             # SAP / Sanofi: the year's dividend IS the payment
+    # KB: the rest of the year after the interim, whose "total" is the money paid out
+    rest = base | {"status": "approved", "quote": "a cash dividend of KRW 2,190 per common share (excluding the quarterly "
+                   "dividend amount of KRW 750 per common share that has already been paid) for a total dividend amount of "
+                   "KRW 853,299,193,650, subject to shareholder approval."}
+    assert not Issuer.annual_total(interim_payer, rest)
+    # a special is its own payment, unless the figure is the sum of the year
+    special = base | {"dividend_type": "special", "status": "proposed"}
+    assert Issuer.annual_total(interim_payer, special | {"quote": "dividend for fiscal year 2022 (ordinary plus special) "
+                                                                  "would be EUR 3.81/share"})
+    assert not Issuer.annual_total(interim_payer, special | {"quote": "a special interim dividend of EUR 1.00 per share "
+                                                                      "for fiscal year 2022"})
 
 
 def test_final_never_links_to_an_interim():

@@ -72,6 +72,9 @@ _COMPARISON_BEFORE = re.compile(r"\b(?:up|down)\s+from\s*(?:US\s?)?$"
 # ... and "does not include the quarterly cash dividends that have already been paid in fiscal year 2022 (three dividend
 # payments each in the amount of KRW 500 per common share ..." (KB)
 _PAID_HISTORY_BEFORE = re.compile(r"\b(?:having paid|(?:have|has) already been paid|already paid)\b[^;]{0,130}$", re.I)   # within the sentence: "." would stop at "0.30"
+# ... and the part a figure leaves out: "a cash dividend of KRW 2,190 per common share (excluding the quarterly dividend
+# amount of KRW 750 per common share that has already been paid)" (KB): the 750 is the interim paid months before
+_EXCLUDED_BEFORE = re.compile(r"\bexcluding\s+(?:the\s+)?(?:\w+\s+){0,3}dividends?\s+(?:amounts?\s+)?(?:of\s+)?(?:KRW|Won|EUR|US)?\s*$", re.I)
 _PER_SHARE = re.compile(r"\bper\s+(?:\w+\s+){0,3}(share|ADS|ADR|American Depositary)", re.I)
 _BIG = re.compile(r"^\s*(?:million|billion|bn|m\b|trillion)", re.I)
 
@@ -118,6 +121,10 @@ NOISE = re.compile(r"prefer(?:ence|red)\s+(?:share|stock)|depositary\s+(?:share|
 # previous fragment when a line break cut the sentence ("... KB Securities, a wholly-owned subsidiary of KB" | "Financial
 # Group Inc., passed a resolution to declare an interim cash dividend of KRW 1,004").
 SUBSIDIARY_PAYER = re.compile(r"\ba wholly[- ]owned (?:\w+\s+){0,2}subsidiary of\b|\bresolved to pay cash dividends? to\b", re.I)
+# ... or named in the sentence before (two fragments back: line breaks cut it), when this one only refers back to it: "... the board of directors of KB Securities
+# Co., Ltd. ("KB Securities"), a wholly-owned subsidiary of KB Financial Group, passed a new resolution ... (the "New
+# Resolution")" | "The New Resolution declared a cash dividend of KRW 334 per common share"
+BACK_REFERENCE = re.compile(r"^\W*(?:The|This|Such)\s+(?:New\s+|Old\s+|said\s+)?(?:resolution|declaration)\b", re.I)
 # ... or said in the sentences after it: "As the sole shareholder of Shinhan Bank, the Company is entitled to receive the
 # entire amount of the interim dividend", "The entire dividend amount is to be paid to KB Financial Group, which holds all
 # of the common shares of Kookmin Bank"
@@ -182,6 +189,10 @@ PAST_RAISE = re.compile(r"\b(?:raised|increased)\b.{0,60}\bfrom\b.{0,30}\bto\b.{
                         # quarterly cash dividends from $0.50 to $0.525 per share" (META 10-K)
                         r"|\b(?:beginning|starting|effective)\s+(?:in|with)\b.{0,60}\b(?:raised|increased)\b.{0,60}\bfrom\b.{0,30}\bto\b",
                         re.I)
+
+# Korean issuers date a dividend by its record date written as "as of": "announced a quarterly dividend of Won 750 per
+# share as of June 30, 2021" (KB). Only right after "per share", and only for KR: elsewhere "as of" is a balance date.
+KR_AS_OF = re.compile(r"\bper\s+(?:common\s+)?share\s+as\s+of\s+(?=" + _MON + r")", re.I)
 
 # a reporting period's end: "for the year ended December 31, 2025", "the quarter ending March 31"
 _PERIOD_END = re.compile(r"\b(?:years?|quarters?|periods?|months|weeks)\s+end(?:ed|ing)\s*(?:on\s+)?$", re.I)
@@ -311,7 +322,8 @@ def find_amounts(s: str, cents_currency: str = "USD") -> list[tuple[int, float, 
                              and not after.startswith("/")):
                 continue
             if _COMPARISON_BEFORE.search(s[max(0, m.start() - 30): m.start()]) \
-                    or _PAID_HISTORY_BEFORE.search(s[max(0, m.start() - 170): m.start()]):
+                    or _PAID_HISTORY_BEFORE.search(s[max(0, m.start() - 170): m.start()]) \
+                    or _EXCLUDED_BEFORE.search(s[max(0, m.start() - 90): m.start()]):
                 continue
             if re.match(r"\s*to\s+(?:US\s?)?[\$£€¥₩]?\s?\d", after):
                 continue  # "from $1.16 to $1.30 per share": the first figure is the old dividend
@@ -420,28 +432,36 @@ def extract_dividend_tables(text: str) -> list[Statement]:
     return out
 
 
-# TotalEnergies' half-year report tabulates the whole of the last fiscal year once it is paid: "Dividend 2021 | First
-# interim | Second interim | Third interim | Final | Amount | EUR 0.66 | ... | Set date | ... | Ex-dividend date | ... |
-# Payment date | ...". It is the only place the final's dates are filed next to its amount.
-FY_TIMETABLE = re.compile(r"(?:Ordinary\s+)?Dividend\s+((?:19|20)\d\d)\s*\|\s*First interim\s*\|\s*Second interim\s*\|\s*Third interim\s*"
-                          r"\|\s*Final\s*\|\s*Amount\s*\|((?:\s*€\s*\d+\.\d+\s*\|){4})", re.I)
-_FY_SLOTS = ("interim", "interim", "interim", "final")
+# TotalEnergies' results tabulate the fiscal year's dividends so far: "Dividend 2021 | First interim | Second interim |
+# Third interim | Final | Amount | EUR 0.66 | ... | Set date | ... | Ex-dividend date | ... | Payment date | ...". The
+# half-year report carries the whole of the last year once it is paid (the only place the final's dates are filed next to
+# its amount); the July and October releases carry the current year's first one or two interims, which is the only
+# record of an interim set in April before the scan window opened. One to four columns, always in that order.
+_FY_COLUMN = r"\s*\|\s*(First interim|Second interim|Third interim|Final)"
+FY_TIMETABLE = re.compile(r"(?:Ordinary\s+)?Dividend\s+((?:19|20)\d\d)(?P<columns>(?:" + _FY_COLUMN + r"){1,4})"
+                          r"\s*\|\s*Amount\s*\|(?P<amounts>(?:\s*€\s*\d+\.\d+\s*\|){1,4})", re.I)
+_FY_SLOTS = {"first interim": "interim", "second interim": "interim", "third interim": "interim", "final": "final"}
+_FY_ORDER = ["first interim", "second interim", "third interim", "final"]
 
 
 def extract_fy_timetables(text: str) -> list[Statement]:
     flat = re.sub(r"(?:\|\s*)+", "| ", re.sub(r"\s+", " ", text.replace("​", " ")))
     out = []
     for m in FY_TIMETABLE.finditer(flat):
-        amounts = [float(a) for a in re.findall(r"\d+\.\d+", m.group(2))]
+        columns = [c.lower() for c in re.findall(_FY_COLUMN, m["columns"], re.I)]
+        amounts = [float(a) for a in re.findall(r"\d+\.\d+", m["amounts"])]
+        n = len(columns)
+        if columns != _FY_ORDER[:n] or len(amounts) != n:
+            continue   # not the company's own column order, or a row short: not this table
         rows: dict[str, list[str]] = {}
         for label, key in (("Ex-dividend date", "ex"), ("Payment date", "pay")):
             at = flat.find(label, m.end(), m.end() + 600)
-            ds = find_dates(flat[at + len(label): at + len(label) + 220]) if at >= 0 else []
-            rows[key] = [d[1] for d in ds[:4]]
-        if len(rows["ex"]) != 4 or len(rows["pay"]) != 4:
+            ds = find_dates(flat[at + len(label): at + len(label) + 60 * n]) if at >= 0 else []
+            rows[key] = [d[1] for d in ds[:n]]
+        if len(rows["ex"]) != n or len(rows["pay"]) != n:
             continue   # a table we can't read whole is not read at all
         quote = flat[m.start(): m.end() + 420][:600]
-        for slot, amount, ex, pay in zip(_FY_SLOTS, amounts, rows["ex"], rows["pay"]):
+        for slot, amount, ex, pay in zip((_FY_SLOTS[c] for c in columns), amounts, rows["ex"], rows["pay"]):
             out.append(Statement(kind=slot, status="declared", amount=amount, currency="EUR", unit="per_share",
                                  ex_date=ex, pay_date=pay, quote=quote, confidence=0.9))
     return out
@@ -507,14 +527,16 @@ def extract(text: str, market: str = "US", own_code: str | None = None) -> list[
     out: list[Statement] = extract_jp_tables(text, foreign_sections(re.sub(r"\s+", " ", text), own_code)) if market == "JP" else []
     if market == "US":
         out += extract_dividend_tables(text)
+    fy_tables = extract_fy_timetables(text) if market == "FR" else []
     if market == "FR":
-        out += extract_fy_timetables(text) + extract_final_timetable(text)
+        out += extract_final_timetable(text)
     seen = {(s.kind, s.amount, s.currency, s.pay_date, s.record_date, s.status) for s in out}
     for i, s in enumerate(sents):
         if not re.search(r"dividend|distribution", s, re.I) or len(s) > 1500:
             continue
         cut = sents[i - 1][-160:] if i and re.search(r"\w$", sents[i - 1]) else ""   # a fragment the line break cut off
-        if SUBSIDIARY_PAYER.search(s) or SUBSIDIARY_PAYER.search(cut) or any(PARENT_RECEIVES.search(x) for x in sents[i + 1: i + 3]):
+        if SUBSIDIARY_PAYER.search(s) or SUBSIDIARY_PAYER.search(cut) or any(PARENT_RECEIVES.search(x) for x in sents[i + 1: i + 3]) \
+                or (BACK_REFERENCE.search(s) and any(SUBSIDIARY_PAYER.search(x) for x in sents[max(0, i - 2): i])):
             continue
         mixed = False
         if NOISE.search(s):
@@ -577,6 +599,10 @@ def extract(text: str, market: str = "US", own_code: str | None = None) -> list[
             follow = [tail[cm.start():]] if cm else []
         window = " ".join([s, *follow])
         roles = _assign_roles(window)
+        if market == "KR" and "record_date" not in roles and (ao := KR_AS_OF.search(s)):
+            ds = find_dates(s[ao.end(): ao.end() + 25])
+            if ds and ds[0][0] == 0:
+                roles["record_date"] = ds[0][1]
         if past_raise and not _assign_roles(s):
             status, roles = "mention", {}   # history: the dates nearby belong to something else
         multi = len(amounts) > 1
@@ -596,6 +622,13 @@ def extract(text: str, market: str = "US", own_code: str | None = None) -> list[
             key = (st.kind, st.amount, st.currency, st.pay_date, st.record_date, st.status)
             if key in seen:
                 continue
+            seen.add(key)
+            out.append(st)
+    # the fiscal-year table only adds what no sentence said: the Board's own sentence ("the Board of Directors decided to
+    # set the second interim dividend ... at 0.66 euro") is the better evidence for the same dividend
+    for st in fy_tables:
+        key = (st.kind, st.amount, st.currency, st.pay_date, st.record_date, st.status)
+        if key not in seen:
             seen.add(key)
             out.append(st)
     return out
