@@ -357,8 +357,12 @@ class Issuer:
                 return self.settle(s, e, "exact_date", 1.0)
         historical = days(s["kdate"], anchor(s)) > HISTORICAL_DAYS
         # 2. an undated pending event (proposal / company forecast) that this declaration dates
+        #    An XBRL-only event is one quarter's total: it can only be dated by a declaration made (or with a record date)
+        #    in that quarter. Otherwise Alphabet's Dec 2025 declaration filled the Q2 2025 XBRL event, which then claimed
+        #    to be known in July (D-031).
         pend = [e for e in evs if not anchor(e) and e["status"] in ("proposed", "company_forecast", "declared")
-                and 0 <= days(s["kdate"], e["first_known_at"]) <= 270 and e["currency"] == s["currency"]]
+                and 0 <= days(s["kdate"], e["first_known_at"]) <= 270 and e["currency"] == s["currency"]
+                and (not xbrl_only(e) or self.in_xbrl_quarter(e, s))]
         same = [e for e in pend if same_amount(e["amount"], s["amount"])]
         if len(same) == 1 and not historical:
             return self.settle(s, same[0], "pending_fill", 0.9)
@@ -504,6 +508,12 @@ class Issuer:
                 out.append(e)
         return out
 
+    @staticmethod
+    def in_xbrl_quarter(e: dict, s: dict) -> bool:
+        """Does statement s fall in a quarter that XBRL-only event e totals? The same test as `quarter_events`, from the
+        statement's side: announced inside the quarter (+5 days), or its record date inside it."""
+        return any(in_quarter(lo, hi, s) for lo, hi in xbrl_periods(e))
+
     def merge_duplicates(self) -> int:
         """Merge an event into the one that already describes the same dividend (decision D-029). Duplicates outlive a
         fixed rule because an identical re-read is carried to the event its earlier reading was on (`carry`): Alphabet's
@@ -604,6 +614,13 @@ def in_force(versions: list[dict]) -> list[dict]:
 def xbrl_only(e: dict) -> bool:
     live = in_force(e["versions"])
     return bool(live) and all(v["method"] == "xbrl" for v in live)
+
+
+def in_quarter(lo: str, hi: str, s: dict) -> bool:
+    """Is reading s about the quarter lo..hi? Announced inside it (+5 days for a filing made just after the quarter
+    closes), or its record date inside it (a dividend table in a later 10-Q: META). The test `quarter_events` uses."""
+    rec = str(s["record_date"]) if s.get("record_date") else None
+    return lo <= str(s["kdate"])[:10] <= plus(hi, 5) or bool(rec and lo <= rec <= hi)
 
 
 def xbrl_periods(e: dict) -> set[tuple]:

@@ -411,3 +411,30 @@ and no reason.
   tables not read yet). An empty or sparse page now explains itself.
 - **"No projection"** for a history of undated quarter totals says the real reason (no past pay or record dates to
   project from), not "no full recent year".
+
+## D-031 Bare "cents", a dividend without "per share", and which XBRL quarter a declaration may date
+A walk of the live pages after D-030 found three more things a visitor would read as bugs; each traced to a rule.
+- **A bare "cents" is the issuer's own cents** (`CENTS_CURRENCY` in rules.py: EUR for DE and FR, USD otherwise).
+  "We will propose a dividend of 68 cents per share" (Deutsche Bank) had become USD 0.68 beside the real EUR 0.68
+  proposal: three phantom dollar rows on DB's page. "US cents" stays USD wherever it is written; UK issuers in scope
+  (BP, Shell, HSBC) declare in US cents, and pence have their own pattern.
+- **"a dividend of $0.21 payable on ..." is a per-share amount** even without the words "per share" (Alphabet's
+  earnings 8-Ks, 2025-26, say "for each of the Company's Class A, Class B, and Class C shares"). Accepted only in
+  exactly that shape, so totals ("dividend payments of $2.4 billion", "dividends of $87 were declared") stay out.
+  Four Alphabet quarters had been missed; the hole a year back from the latest dividend meant no projection.
+- **A dated declaration fills an undated XBRL-only event only if it belongs to that event's quarter** (announced in
+  it, or with a record date in it: the test `quarter_events` already used from the other side). Without this, the
+  newly read Dec 2025 declaration filled the Q2 2025 XBRL event, which then claimed to be known in July.
+- **Risk lexicon**: a supervisor *approving* a buyback, and "regulatory deductions" in capital accounting, no longer
+  count as the regulator signal.
+- **Coverage card counts the table's rows** and splits them by status ("5 dividends found (2 declared or paid,
+  3 proposed)"); it had said "2 found" above a table of 8.
+- **Rehearsed** on a copy of production (`reextract match compare checks predict`, then `match` again: no changes):
+  3 DB phantoms and 3 Alphabet XBRL-only events withdrawn, 4 dated Alphabet quarters created, nothing else changed;
+  risk backtest and live risk levels unchanged (only Boeing elevated); scored forecasts 441 -> 495, median error 0.89%.
+- **Not fixed here, on purpose**: links made before this rule stay (Alphabet's Dec 2026 dividend still holds Q1
+  2026's XBRL total, so it shows "announced 30 Apr 2026" and one reconciliation fails). Moving such totals runs into
+  `in_force`: a reading once retracted from an event is out of force there for good, so a total moved back to an
+  event it left ends up in force nowhere (two such orphans already exist: GE Q1 2019, META Q4 2025). A repair rule
+  tried in rehearsal moved META's totals round in circles for four runs. It needs `in_force` to respect the order of
+  versions, a change to the fold, and is parked with that analysis.

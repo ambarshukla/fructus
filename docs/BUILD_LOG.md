@@ -183,3 +183,17 @@
   for both directions (tests/test_risk.py).
 - Chart: undated XBRL quarter totals plotted at quarter end (hollow square); one-episode companies framed on their
   own data; empty charts say why. "What we read for this company" panel with hand-written coverage notes.
+
+## 2026-12-02 (late): euro cents, Alphabet's missing quarters, phone width (D-031)
+
+- Extractor: bare "cents" takes the issuer's currency (DE/FR: EUR); "dividend of $X payable on" is per share.
+  Deutsche Bank loses 3 phantom dollar rows; Alphabet gains 4 dated 2025-26 quarters and a projection.
+- Matcher: a dated declaration dates an XBRL-only event only inside that event's quarter (test reproduces the
+  Alphabet case and fails without the rule).
+- Risk lexicon: buyback approvals and "regulatory deductions" are not regulator warnings.
+- Pages: coverage card counts the table's rows by status; "Start here" card points at Sanofi (SAP has no
+  dated regular dividend yet); explorer fits a phone (single column no longer widened by the identifiers table,
+  shorter company list, nav wraps).
+- Five rehearsals on copies of production; the shipped version's result is identical to the second, and a second
+  `match` changes nothing. A broader XBRL repair was tried and backed out (see D-031).
+- Production sequence for this change: `reextract match compare checks predict`.

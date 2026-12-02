@@ -35,7 +35,10 @@ DATE_PATTERNS = [
 _NUM = r"(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?"
 AMOUNT_PATTERNS = [
     (re.compile(r"(?:US\s?)?\$\s?" + _NUM), "USD", 1.0),
-    (re.compile(_NUM + r"\s?(?:US\s)?cents\b", re.I), "USD", 0.01),
+    (re.compile(_NUM + r"\s?US\s?cents\b", re.I), "USD", 0.01),
+    # A bare "cents" means the issuer's own cents: "a dividend of 68 cents per share" from Deutsche Bank is EUR 0.68.
+    # None here is filled in by find_amounts with the market's cents currency (USD unless told otherwise).
+    (re.compile(_NUM + r"\s?cents\b", re.I), None, 0.01),
     (re.compile(r"£\s?" + _NUM), "GBP", 1.0),
     (re.compile(_NUM + r"\s?(?:pence|p)\b"), "GBP", 0.01),
     (re.compile(r"(?:€|EUR|euro)\s?" + _NUM, re.I), "EUR", 1.0),
@@ -45,6 +48,15 @@ AMOUNT_PATTERNS = [
     (re.compile(r"(?:₩|KRW|Won)\s?" + _NUM), "KRW", 1.0),
     (re.compile(_NUM + r"\s?(?:Korean\s)?(?:won|KRW)\b", re.I), "KRW", 1.0),
 ]
+# What a bare "cents" means, by market. UK issuers in scope (BP, Shell, HSBC) declare in US cents; UK pence are
+# read by the "p" / "pence" pattern above. Markets not listed default to USD.
+CENTS_CURRENCY = {"DE": "EUR", "FR": "EUR"}
+# A dividend amount without the words "per share": "a quarterly cash dividend of $0.21 payable on June 16, 2025 to
+# stockholders of record for each of the Company's Class A, Class B, and Class C shares" (Alphabet's earnings 8-Ks,
+# 2025-26). Accepted only in exactly that shape, "dividend of <amount> payable", so a total ("dividends of $2.4 billion",
+# "dividend payments of $87 were declared") is never read as a per-share amount (D-031).
+_IMPLICIT_PER_SHARE_BEFORE = re.compile(r"\bdividend of\s*(?:US\s?)?$", re.I)
+_IMPLICIT_PER_SHARE_AFTER = re.compile(r"\s*,?\s*payable\b", re.I)
 _PER_SHARE = re.compile(r"\bper\s+(?:\w+\s+){0,3}(share|ADS|ADR|American Depositary)", re.I)
 _BIG = re.compile(r"^\s*(?:million|billion|bn|m\b|trillion)", re.I)
 
@@ -222,8 +234,11 @@ def find_dates(s: str) -> list[tuple[int, str]]:
     return out
 
 
-def find_amounts(s: str) -> list[tuple[int, float, str, str]]:
-    """(position, amount, currency, unit) for per-share amounts only."""
+def find_amounts(s: str, cents_currency: str = "USD") -> list[tuple[int, float, str, str]]:
+    """(position, amount, currency, unit) for per-share amounts only.
+
+    `cents_currency` is what a bare "cents" means. It is USD for US issuers, and for UK issuers that declare
+    in US cents (BP, Shell). It is EUR for euro-area issuers (see CENTS_CURRENCY)."""
     out = []
     taken: list[tuple[int, int]] = []
     for p, ccy, scale in AMOUNT_PATTERNS:
@@ -234,7 +249,10 @@ def find_amounts(s: str) -> list[tuple[int, float, str, str]]:
             if _BIG.match(after):
                 continue
             ps = _PER_SHARE.search(after)
-            if not ps or ps.start() > 45:
+            if ps and ps.start() > 45:
+                ps = None
+            if not ps and not (_IMPLICIT_PER_SHARE_AFTER.match(after)
+                               and _IMPLICIT_PER_SHARE_BEFORE.search(s[max(0, m.start() - 45): m.start()])):
                 continue
             if re.match(r"\s*to\s+(?:US\s?)?[\$£€¥₩]?\s?\d", after):
                 continue  # "from $1.16 to $1.30 per share": the first figure is the old dividend
@@ -254,16 +272,17 @@ def find_amounts(s: str) -> list[tuple[int, float, str, str]]:
                 continue
             # "$1.30 per share, $5.20 on an annualized basis": the phrase belongs to the NEXT amount, so only
             # look at the text up to where another amount starts (regression found by the forecast backtest)
-            tail = re.split(r"[\$£€¥₩]|\b\d+(?:\.\d+)?\s?(?:cents|pence|p)\b", after[ps.end(): ps.end() + 40])[0]
+            rest = after[ps.end(): ps.end() + 40] if ps else after[:40]
+            tail = re.split(r"[\$£€¥₩]|\b\d+(?:\.\d+)?\s?(?:cents|pence|p)\b", rest)[0]
             if re.search(r"annuali[sz]ed|annual (?:rate|basis)|per (?:year|annum)|full[- ]year total", tail, re.I):
                 continue  # "$2.60 per share on an annualized basis" restates the quarterly amount
             whole, frac = m.group(1), m.group(2)
             value = float(whole.replace(",", "") + ("." + frac if frac else "")) * scale
             if value <= 0 or value > 100000:
                 continue
-            unit = "per_ads" if ps.group(1).upper() in ("ADS", "ADR", "AMERICAN DEPOSITARY") else "per_share"
+            unit = "per_ads" if ps and ps.group(1).upper() in ("ADS", "ADR", "AMERICAN DEPOSITARY") else "per_share"
             taken.append((m.start(), m.end()))
-            out.append((m.start(), round(value, 6), ccy, unit))
+            out.append((m.start(), round(value, 6), ccy or cents_currency, unit))
     return sorted(out)
 
 
@@ -373,7 +392,7 @@ def extract(text: str, market: str = "US") -> list[Statement]:
         if not COMMON_SUBJECT.search(s) and any(PREFERRED_SUBJECT.search(p) for p in sents[max(0, i - 3): i]):
             continue  # the subject is a preferred stock named just before
         past_raise = bool(PAST_RAISE.search(s))
-        amounts = [a for a in find_amounts(s) if a[3] == "per_share"]  # per-ADS amounts restate the same dividend
+        amounts = [a for a in find_amounts(s, CENTS_CURRENCY.get(market, "USD")) if a[3] == "per_share"]  # per-ADS amounts restate the same dividend
         if mixed:   # an amount is the common dividend's if no preferred term sits between it and the common subject
             amounts = [a for a in amounts
                        if (cm := COMMON_SUBJECT.search(s, a[0])) and not PREFERRED_TERMS.search(s[a[0]: cm.start()])]
