@@ -149,3 +149,6 @@
   first; markets page: the Korea note wraps instead of being cut off; an unknown filing says "filing not
   found"; review items no longer print "6-K FORM 6-K"; a company with only forecasts says so on the
   explorer's latest-dividend tile instead of "—".
+- After the deploy: a company the latest prediction run no longer projects (Boeing, once its preferred-stock rows
+  were withdrawn) showed the previous day's projections as "next dividends". Projections now count as current
+  only when they come from the latest projection day; a company with no dividend at all says so.
