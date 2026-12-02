@@ -656,9 +656,11 @@ def adverse_events(c: dict, evs: list[dict], suspensions: list[str]) -> list[tup
             # top-up to an ordinary quarter is not a cut. A real cut is below both (Intel 0.365 -> 0.125).
             prevs = [firm[i - 1]] + ([firm[i - p]] if i >= p else [])
             # In the first year there is no same quarter before; a top-up is then told by its coming back a year later
-            # (HSBC 2025: 0.36, 0.10, 0.10, 0.10, 0.45). Looking ahead is fair here: these are the backtest's outcomes,
-            # what happened, not anything a forecast is made from.
-            if i < p and i - 1 + p < len(firm) and firm[i - 1 + p]["split_adj_amount"] >= 0.9 * firm[i - 1]["split_adj_amount"]:
+            # (HSBC 2025: 0.36, 0.10, 0.10, 0.10, 0.45): the same slot a year later is again well above the ordinary quarter,
+            # though not always as high (KB: 2,190, then 500 a quarter and a 1,450 year-end; the year's total was flat).
+            # A real cut stays down (Shell 2020: 0.47, then 0.16 and 0.1665). Looking ahead is fair here: these are the
+            # backtest's outcomes, what happened, not anything a forecast is made from.
+            if i < p and i - 1 + p < len(firm) and firm[i - 1 + p]["split_adj_amount"] > 1.5 * firm[i]["split_adj_amount"]:
                 continue
         if all(firm[i]["split_adj_amount"] < 0.9 * q["split_adj_amount"] for q in prevs):
             prev = prevs[0]

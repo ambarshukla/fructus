@@ -237,3 +237,5 @@
 - Checks: undated XBRL quarters count at their quarter end in the gap check (Meta, GE).
 - Rehearsed on a copy of production; production sequence: `reextract match compare checks predict` (no migration),
   then the box rebuild so the deployed commit matches main (no page changed).
+- Deployed. The live forecasts page then showed a false KB cut (2,190 -> 500); fixed in the follow-up: a first-year
+  top-up is told by the same slot a year later being well above the ordinary quarter. Production: `predict` only.

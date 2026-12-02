@@ -560,3 +560,8 @@ The three small items D-033 left open, each a case of reading too little or too 
   filings: 16 readings, each checked. Risk backtest tp/fp/fn/tn 51/65/32/280 -> 48/68/17/295 (the false cuts were
   counted as warnings "predicted"; 15 fewer misses). Forecast backtest n=510 -> 518, median error 0.84% -> 0.89%: KB and
   TotalEnergies each have one more year of real history to be scored on.
+- **Correction after deploying D-034**: with KB's real FY2021 year-end on record, KB's first year in the data starts with
+  a top-up (2,190, then 500 a quarter), and the next year-end (1,450) was lower, so "it comes back" (at least 90% of the
+  last top-up) failed and the live page showed a cut 2,190 -> 500. The year's total was flat (2,940 vs 2,950). A top-up
+  now comes back if the same slot a year later is well above the ordinary quarter (over 1.5 times); Shell's 2020 cut
+  stays down and still counts. Only BP, GE, Shell and Intel's cuts remain; risk backtest 48/68/15/297.
