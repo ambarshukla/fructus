@@ -26,8 +26,9 @@
   banks to cancel dividends.
 - **CIK**: Central Index Key, SEC's permanent id for a filer. fructus keys issuers on it (tickers change).
 - **FIGI**: Financial Instrument Global Identifier, an open standard (OpenFIGI). Identifies an instrument
-  at three levels: listing, composite (country) and share class. An ADR and the ordinary share behind
-  it have different FIGIs.
+  at three levels: listing (one trading venue), composite (every venue in one country) and share class
+  (the same share in every country). An ADR and the ordinary share behind it are different instruments
+  with different FIGIs at every level, share class included (D-026).
 - **Knowledge time vs business time**: when the market could know a fact (the EDGAR acceptance
   timestamp of the filing that states it) vs when the thing it describes happens (ex / record / pay).
 - **Statement**: one dividend fact read from one source by one extractor version.

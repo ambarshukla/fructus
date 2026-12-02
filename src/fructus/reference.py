@@ -11,7 +11,14 @@ foreign issuers are followed through their US ADRs, a different instrument from 
 ordinary share the dividend is declared on. Three levels are stored: the listing FIGI, the
 composite (country-level) FIGI and the share-class FIGI.
 
-A ticker OpenFIGI cannot map is recorded as `not_found`, not treated as an error: the page shows it.
+Each issuer has one primary security, its US line (for a foreign issuer, the ADR), and, for a
+foreign issuer, its home-market ordinary share (`home:` in companies.yaml). They are different
+instruments with different share-class FIGIs: nothing in FIGI links an ADR to its ordinary share,
+so the link here is the issuer they share.
+
+OpenFIGI's mapping leaves out unlisted and delisted equities unless a job asks for them. A security
+not found on the first pass is asked for again with `includeUnlistedEquities`; one still not found is
+recorded as `not_found`, not treated as an error: the page shows it.
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ from .settings import companies
 OPENFIGI_URL = "https://api.openfigi.com/v3/mapping"
 JOBS_PER_REQUEST = 10          # the keyless limit (100 with a key)
 SECONDS_BETWEEN_REQUESTS = 3   # keyless: 25 requests a minute; stay well under it
+MAX_ATTEMPTS = 4
 
 
 def sync_issuers(con, log=print) -> dict:
@@ -49,6 +57,9 @@ def sync_issuers(con, log=print) -> dict:
         n_new += bool(r and r["inserted"])
         con.execute("""INSERT INTO securities (issuer_id, ticker, exch_code, is_primary) VALUES (%s, %s, 'US', true)
                        ON CONFLICT (ticker, exch_code) DO NOTHING""", (issuer_id, c["ticker"]))
+        if c.get("home"):   # the home-market ordinary share of an issuer followed through its ADR
+            con.execute("""INSERT INTO securities (issuer_id, ticker, exch_code, is_primary) VALUES (%s, %s, %s, false)
+                           ON CONFLICT (ticker, exch_code) DO NOTHING""", (issuer_id, str(c["home"][0]), c["home"][1]))
         for sp in c.get("splits", []) or []:
             cur = con.execute("""INSERT INTO splits (issuer_id, effective_date, ratio, source, source_accession)
                                  VALUES (%s, %s, %s, 'config', %s) ON CONFLICT (issuer_id, effective_date) DO NOTHING""",
@@ -59,50 +70,84 @@ def sync_issuers(con, log=print) -> dict:
     return {"new_issuers": n_new, "new_splits": n_split}
 
 
-def _post(jobs: list[dict]) -> list[dict]:
+def _wait_seconds(status: int, headers, attempt: int) -> float:
+    """How long to wait before the next request. On HTTP 429 OpenFIGI says so in `retry-after`
+    (seconds); otherwise, if `ratelimit-remaining` shows the window used up, wait for `ratelimit-reset`.
+    A missing header falls back to a growing pause."""
+    def num(h: str) -> float | None:
+        try:
+            return float(headers[h])
+        except (KeyError, ValueError):
+            return None
+    if status == 429:
+        return (num("retry-after") or 15 * (attempt + 1)) + 1
+    if num("ratelimit-remaining") == 0:
+        return (num("ratelimit-reset") or 60) + 1
+    return 0
+
+
+def _post(jobs: list[dict], sleep=time.sleep) -> list[dict]:
     headers = {"Content-Type": "application/json"}
     if os.environ.get("OPENFIGI_API_KEY"):
         headers["X-OPENFIGI-APIKEY"] = os.environ["OPENFIGI_API_KEY"]
-    for attempt in range(3):
+    for attempt in range(MAX_ATTEMPTS):
         r = httpx.post(OPENFIGI_URL, json=jobs, headers=headers, timeout=30)
-        if r.status_code == 429:   # rate limited: wait for the window to roll over, then retry
-            time.sleep(15 * (attempt + 1))
+        wait = _wait_seconds(r.status_code, r.headers, attempt)
+        if r.status_code == 429:
+            sleep(wait)
             continue
         r.raise_for_status()
+        if wait:   # this answer used the window's last request: pause before the caller sends another
+            sleep(wait)
         return r.json()
     raise RuntimeError("OpenFIGI kept answering 429 (rate limit)")
 
 
-def pick(matches: list[dict]) -> tuple[dict | None, str]:
-    """Choose the instrument from OpenFIGI's matches for a US ticker. Equity only; prefer the
-    composite-level line (exchCode 'US'). More than one distinct instrument left = ambiguous."""
+def pick(matches: list[dict], exch_code: str = "US") -> tuple[dict | None, str]:
+    """Choose the instrument from OpenFIGI's matches for a ticker on one exchange code. Equity only;
+    prefer the line on that code (for US, LN, JT … that is the country's composite line).
+    More than one distinct instrument left = ambiguous."""
     eq = [m for m in matches if m.get("marketSector") == "Equity"]
     if not eq:
         return None, "not_found"
-    us = [m for m in eq if m.get("exchCode") == "US"] or eq
-    distinct = {m.get("compositeFIGI") or m["figi"] for m in us}
-    return us[0], "mapped" if len(distinct) == 1 else "ambiguous"
+    same = [m for m in eq if m.get("exchCode") == exch_code] or eq
+    distinct = {m.get("compositeFIGI") or m["figi"] for m in same}
+    return same[0], "mapped" if len(distinct) == 1 else "ambiguous"
 
 
-def map_figis(con, refresh: bool = False, log=print) -> dict:
-    """Look up FIGIs for primary securities not looked up yet (or all, with refresh)."""
-    todo = rows(con, "SELECT security_id, ticker, exch_code FROM securities WHERE is_primary"
-                + ("" if refresh else " AND figi_checked_at IS NULL") + " ORDER BY ticker")
+def _lookup(chunk: list[dict], unlisted: bool, post) -> list[tuple[dict | None, str]]:
+    jobs = [{"idType": "TICKER", "idValue": s["ticker"], "exchCode": s["exch_code"]} for s in chunk]
+    if unlisted:
+        for j in jobs:
+            j["includeUnlistedEquities"] = True
+    return [pick(a.get("data") or [], s["exch_code"]) for s, a in zip(chunk, post(jobs), strict=True)]
+
+
+def map_figis(con, refresh: bool = False, log=print, post=_post, pause: float = SECONDS_BETWEEN_REQUESTS) -> dict:
+    """Look up FIGIs for securities never looked up or last found `not_found` (all of them, with refresh).
+    Listed instruments first; whatever is not found is asked for again, unlisted ones included."""
+    todo = rows(con, "SELECT security_id, ticker, exch_code FROM securities"
+                + ("" if refresh else " WHERE figi_checked_at IS NULL OR figi_status = 'not_found'")
+                + " ORDER BY ticker, exch_code")
     tally = {"mapped": 0, "not_found": 0, "ambiguous": 0}
     for i in range(0, len(todo), JOBS_PER_REQUEST):
         chunk = todo[i:i + JOBS_PER_REQUEST]
         if i:
-            time.sleep(SECONDS_BETWEEN_REQUESTS)
-        answers = _post([{"idType": "TICKER", "idValue": s["ticker"], "exchCode": s["exch_code"]} for s in chunk])
+            time.sleep(pause)
+        found = _lookup(chunk, False, post)
+        retry = [k for k, (_, st) in enumerate(found) if st == "not_found"]
+        if retry:
+            time.sleep(pause)
+            for k, res in zip(retry, _lookup([chunk[k] for k in retry], True, post), strict=True):
+                found[k] = res
         now = datetime.now(timezone.utc)
-        for s, a in zip(chunk, answers, strict=True):
-            m, status = pick(a.get("data") or [])
+        for s, (m, status) in zip(chunk, found, strict=True):
             tally[status] += 1
             con.execute("""UPDATE securities SET figi=%s, composite_figi=%s, share_class_figi=%s, security_type=%s,
                               figi_name=%s, figi_status=%s, figi_checked_at=%s WHERE security_id=%s""",
                         (m and m["figi"], m and m.get("compositeFIGI"), m and m.get("shareClassFIGI"),
                          m and (m.get("securityType2") or m.get("securityType")), m and m.get("name"), status, now, s["security_id"]))
-            log(f"  figi {s['ticker']:6} {status:9} {m and m['figi'] or ''} {m and m.get('securityType') or ''}")
+            log(f"  figi {s['ticker']:6} {s['exch_code']} {status:9} {m and m['figi'] or ''} {m and m.get('securityType') or ''}")
         con.commit()
     log(f"figi: {tally}")
     return tally

@@ -260,3 +260,21 @@ cut / suspension risk, then the forecast details, then past dividends and the ch
   to a list of the warning and failing checks on the same page (result, check, dividend, finding,
   source; first 8, then "show all"), or says every check passes. XBRL reconciliations come back both
   under their dividend and in the company's checks: each is counted once.
+
+## D-026 Every listing, and FIGI at all three levels
+D-020 stored one security per issuer, the US line. For the 14 issuers followed through a US
+depositary receipt that is not the share the dividend is declared on, so the home-market ordinary
+share is now stored too (`home:` in companies.yaml: ticker and OpenFIGI exchange code, e.g. HSBA LN,
+7203 JT, 105560 KS), as a non-primary security of the same issuer. No migration: the schema already
+allowed several securities per issuer.
+- **The link between an ADR and its ordinary share is the issuer, not FIGI.** The two are different
+  instruments with different share-class FIGIs (HSBC: BBG001SCZVC0 for the ADR, BBG001S696H2 for HSBA).
+- **Unlisted and delisted equities.** OpenFIGI's mapping excludes them unless a job sets
+  `includeUnlistedEquities`. A security not found is asked for again with it, and one recorded as
+  `not_found` is retried on the next run. WBA (taken private in 2025) maps this way: BBG000BWLMJ4.
+- **Rate limits** follow the response headers: on HTTP 429 wait `retry-after` seconds; when
+  `ratelimit-remaining` reaches 0, wait `ratelimit-reset`. (Keyless: 25 requests a minute, 10 jobs each.)
+- **The identifiers tile** shows one column per listing and the three levels: listing FIGI (one
+  venue), composite (one country; for a US line the same id) and share class (all countries). Only the
+  listing FIGI links to openfigi.com/id/: every listing FIGI has a page there, while share-class FIGIs
+  and most home-market composites answer 404 (checked 2 Dec: 14 of 14 listing pages, 2 of 8 composites).

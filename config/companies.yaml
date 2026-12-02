@@ -6,6 +6,9 @@
 #           6-K filers furnish 300+ documents a year.
 # look_for: what made the company interesting. Written before the data was pulled
 #           and NOT treated as fact: the timeline shows what the filings say.
+# home:     [ticker, OpenFIGI exchange code] of the home-market ordinary share, for an issuer
+#           followed through a US depositary receipt (LN London, GY Xetra, FP Paris, JT Tokyo,
+#           KS Korea). The dividend is declared on this share; the ticker above is the ADR.
 # splits:   share splits that change per-share history (ratio = new shares per old).
 #           This list is the only source of splits (nothing detects them from filings yet):
 #           a split missing here leaves that company's per-share history unadjusted.
@@ -56,54 +59,54 @@ companies:
      look_for: "Cut in 2024, then suspended"}
 
   # ---------------- United Kingdom (6-K, descriptive titles) ----------------
-  - {ticker: HSBC, cik: 1089113, name: HSBC Holdings, market: UK, form: 6-K,
+  - {ticker: HSBC, home: [HSBA, LN], cik: 1089113, name: HSBC Holdings, market: UK, form: 6-K,
      windows: [[2019-10-01, 2020-06-30], [2025-01-01, 2026-12-31]],
      look_for: "2020: declared dividend cancelled at the regulator's request; today: quarterly interims with a currency election"}
-  - {ticker: BCS, cik: 312069, name: Barclays, market: UK, form: 6-K,
+  - {ticker: BCS, home: [BARC, LN], cik: 312069, name: Barclays, market: UK, form: 6-K,
      windows: [[2020-01-01, 2020-12-31]],
      look_for: "2020: final dividend cancelled at the regulator's request"}
-  - {ticker: LYG, cik: 1160106, name: Lloyds Banking Group, market: UK, form: 6-K,
+  - {ticker: LYG, home: [LLOY, LN], cik: 1160106, name: Lloyds Banking Group, market: UK, form: 6-K,
      windows: [[2020-01-01, 2020-12-31]],
      look_for: "2020: final dividend cancelled at the regulator's request"}
-  - {ticker: BP, cik: 313807, name: BP, market: UK, form: 6-K,
+  - {ticker: BP, home: ["BP/", LN], cik: 313807, name: BP, market: UK, form: 6-K,
      windows: [[2020-01-01, 2021-03-31]],
      look_for: "2020: dividend halved"}
-  - {ticker: SHEL, cik: 1306965, name: Shell, market: UK, form: 6-K,
+  - {ticker: SHEL, home: [SHEL, LN], cik: 1306965, name: Shell, market: UK, form: 6-K,
      windows: [[2020-01-01, 2021-03-31]],
      look_for: "2020: dividend cut by about two-thirds"}
 
   # ---------------- Germany (6-K) ----------------
-  - {ticker: SAP, cik: 1000184, name: SAP, market: DE, form: 6-K,
+  - {ticker: SAP, home: [SAP, GY], cik: 1000184, name: SAP, market: DE, form: 6-K,
      windows: [[2021-01-01, 2026-12-31]],
      look_for: "One annual dividend approved at the AGM; an anniversary special in 2022"}
-  - {ticker: DB, cik: 1159508, name: Deutsche Bank, market: DE, form: 6-K,
+  - {ticker: DB, home: [DBK, GY], cik: 1159508, name: Deutsche Bank, market: DE, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
      look_for: "Dividend resumed after several years without one"}
 
   # ---------------- France (6-K) ----------------
-  - {ticker: TTE, cik: 879764, name: TotalEnergies, market: FR, form: 6-K,
+  - {ticker: TTE, home: [TTE, FP], cik: 879764, name: TotalEnergies, market: FR, form: 6-K,
      windows: [[2021-06-01, 2026-12-31]],
      look_for: "Quarterly interim dividends plus a final, and a special in 2022"}
-  - {ticker: SNY, cik: 1121404, name: Sanofi, market: FR, form: 6-K,
+  - {ticker: SNY, home: [SAN, FP], cik: 1121404, name: Sanofi, market: FR, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
      look_for: "One annual dividend, proposed by the board and voted at the AGM"}
 
   # ---------------- Japan (6-K) ----------------
-  - {ticker: TM, cik: 1094517, name: Toyota Motor, market: JP, form: 6-K,
+  - {ticker: TM, home: ["7203", JT], cik: 1094517, name: Toyota Motor, market: JP, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
      look_for: "Interim and year-end dividends; the company publishes and revises its own dividend forecast"}
-  - {ticker: SONY, cik: 313838, name: Sony Group, market: JP, form: 6-K,
+  - {ticker: SONY, home: ["6758", JT], cik: 313838, name: Sony Group, market: JP, form: 6-K,
      windows: [[2023-01-01, 2026-12-31]],
      look_for: "Semi-annual dividends, company forecasts, 5-for-1 split in 2024",
      splits: [{date: 2024-10-01, ratio: 5}]}
 
   # ---------------- South Korea (6-K) ----------------
-  - {ticker: KB, cik: 1445930, name: KB Financial Group, market: KR, form: 6-K,
+  - {ticker: KB, home: ["105560", KS], cik: 1445930, name: KB Financial Group, market: KR, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
      look_for: "Moved to quarterly dividends; 2023 reform lets the amount be set before the record date"}
-  - {ticker: SHG, cik: 1263043, name: Shinhan Financial Group, market: KR, form: 6-K,
+  - {ticker: SHG, home: ["055550", KS], cik: 1263043, name: Shinhan Financial Group, market: KR, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
      look_for: "Quarterly dividends and the record-date reform"}
-  - {ticker: PKX, cik: 889132, name: POSCO Holdings, market: KR, form: 6-K,
+  - {ticker: PKX, home: ["005490", KS], cik: 889132, name: POSCO Holdings, market: KR, form: 6-K,
      windows: [[2023-01-01, 2026-12-31]],
      look_for: "Quarterly dividends from a Korean industrial"}

@@ -122,3 +122,6 @@
   showed XBRL reconciliations counted twice (e.g. AAPL 4 → 3); fixed.
 - Fix: the share-class FIGI linked to openfigi.com/id/<figi>, which is 404 for share-class FIGIs (OpenFIGI
   has pages for listing-level FIGIs only). Now plain text; all 26 listing-FIGI links checked: 200.
+- Home-market listings and FIGI levels (D-026): the 14 ADR issuers' ordinary shares mapped on OpenFIGI
+  (14/14 unique); WBA mapped with `includeUnlistedEquities` (27/27 now); rate limits from the response
+  headers; the identifiers tile shows one column per listing with listing, composite and share-class FIGIs.

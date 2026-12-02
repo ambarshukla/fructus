@@ -76,9 +76,11 @@
   table.hist button.lnk { border: none; background: none; padding: 0; color: var(--accent); font-size: 12px; }
   .tile.go { color: inherit; } .tile.go:hover { border-color: var(--accent); text-decoration: none; }
   .tile.ids { flex: 1; min-width: 300px; padding: 8px 14px; }
-  .tile.ids dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; margin: 0; font-size: 12.5px; }
-  .tile.ids dt { color: var(--text-muted); font-size: 11.5px; padding-top: 1px; }
-  .tile.ids dd { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile.ids .idhead { font-size: 12.5px; margin-bottom: 4px; }
+  table.idt { width: auto; font-size: 12px; }
+  table.idt th, table.idt td { padding: 1px 14px 1px 0; border: none; background: none; position: static; white-space: nowrap; }
+  table.idt thead th { color: var(--text-secondary); font-weight: 600; font-size: 11px; }
+  table.idt tbody th { color: var(--text-muted); font-weight: 400; font-size: 11.5px; cursor: help; }
   .hdr { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
   @media (max-width: 820px) {
     body { overflow: auto; }
@@ -242,18 +244,36 @@ function renderDetail(d) {
   if ($("#gochecks")) $("#gochecks").onclick = (ev) => { ev.preventDefault(); $("#checks").scrollIntoView({ behavior: "smooth" }); };
 }
 
-// Who the company is, in the identifiers a data team would join on. The FIGI is OpenFIGI's id for the
-// US-listed line (for a foreign issuer, its depositary receipt); the CIK is the SEC's id for the filer.
-// Only the listing FIGI links out: openfigi.com/id/<figi> answers 404 for share-class FIGIs.
+// Who the company is, in the identifiers a data team would join on: one column per listing, the US
+// line first (for a foreign issuer, its depositary receipt), then the home-market ordinary share the
+// dividend is declared on. FIGI comes in three levels (OpenFIGI): the listing (one trading venue), the
+// composite (every venue in one country; for a US line it is the same id) and the share class (the same
+// share in every country). An ADR's share class is its own, not the ordinary share's: FIGI alone does
+// not link the two. Only the listing FIGI links out: openfigi.com/id/ has a page for every listing
+// FIGI, but answers 404 for share-class FIGIs and for many composites.
+const EXCH = { US: "US", LN: "London", GY: "Xetra", FP: "Paris", JT: "Tokyo", KS: "Korea" };
+const LEVEL = {
+  figi: "Listing FIGI: one instrument on one trading venue. Opens its OpenFIGI page.",
+  composite_figi: "Composite FIGI: the instrument across every venue in one country.",
+  share_class_figi: "Share-class FIGI: the same share across countries. An ADR has its own, separate from the ordinary share's.",
+};
 function idTile(c) {
-  const figi = (id, label) => id ? `<a class="mono" href="https://www.openfigi.com/id/${id}" target="_blank" rel="noopener" title="${label} on OpenFIGI">${id}</a>` : `<span class="muted" title="not mapped on OpenFIGI (no longer listed)">—</span>`;
-  return `<div class="tile ids"><dl>
-    <dt>Ticker</dt><dd class="mono"><b>${c.ticker}</b></dd>
-    <dt>Company</dt><dd>${esc(c.name)}</dd>
-    <dt>FIGI</dt><dd>${figi(c.figi, "the listing's FIGI")}${c.security_type ? ` <span class="muted">· ${esc(c.security_type)}</span>` : ""}</dd>
-    <dt>Share class</dt><dd>${c.share_class_figi ? `<span class="mono" title="share-class FIGI: OpenFIGI publishes pages for listing-level FIGIs only">${c.share_class_figi}</span>` : `<span class="muted">—</span>`}</dd>
-    <dt>SEC CIK</dt><dd class="mono"><a href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c.cik}" target="_blank" rel="noopener">${c.cik}</a></dd>
-  </dl></div>`;
+  const ls = c.listings?.length ? c.listings : [{ ticker: c.ticker, exch_code: "US", is_primary: true, figi: c.figi,
+    composite_figi: c.composite_figi, share_class_figi: c.share_class_figi, security_type: c.security_type }];
+  const dash = `<span class="muted" title="not found on OpenFIGI">—</span>`;
+  const head = (l) => `${EXCH[l.exch_code] || l.exch_code}${l.security_type === "Depositary Receipt" ? " · ADR" : l.is_primary ? "" : " · ordinary"}`;
+  const cell = (l, k) => !l[k] ? dash : k === "figi"
+    ? `<a class="mono" href="https://www.openfigi.com/id/${l[k]}" target="_blank" rel="noopener" title="${LEVEL.figi}">${l[k]}</a>`
+    : `<span class="mono">${l[k]}</span>`;
+  const row = (label, k, tip) => `<tr><th scope="row" title="${tip}">${label}</th>${ls.map((l) => `<td>${cell(l, k)}</td>`).join("")}</tr>`;
+  return `<div class="tile ids">
+    <div class="idhead"><b>${esc(c.name)}</b> <span class="muted">· SEC CIK</span>
+      <a class="mono" href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c.cik}" target="_blank" rel="noopener" title="the SEC's id for this filer: its filings on EDGAR">${c.cik}</a>
+      ${ls[0].security_type && ls[0].security_type !== "Depositary Receipt" ? `<span class="muted">· ${esc(ls[0].security_type)}</span>` : ""}</div>
+    <table class="idt"><thead><tr><th></th>${ls.map((l) => `<th>${head(l)}</th>`).join("")}</tr></thead><tbody>
+      <tr><th scope="row">Ticker</th>${ls.map((l) => `<td class="mono"><b>${esc(l.ticker)}</b></td>`).join("")}</tr>
+      ${row("FIGI", "figi", LEVEL.figi)}${row("Composite", "composite_figi", LEVEL.composite_figi)}${row("Share class", "share_class_figi", LEVEL.share_class_figi)}
+    </tbody></table></div>`;
 }
 
 // The checks that warn or fail, each with the dividend it is about and a link to that dividend's source.
