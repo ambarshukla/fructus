@@ -174,3 +174,12 @@
 - Not ours (missing source): press-release issuers' dates, Intel 2022, Boeing 2019, Devon's fixed/variable split,
   German AGM results.
 - Production sequence for this change: `reextract xbrl-derive match compare checks predict`.
+
+## 2026-12-02 (night): what a visitor would read as a bug (D-030)
+
+- Walked all 27 company pages through the API: 15 flagged (empty charts with rows, pages with no dividend, false
+  "elevated" risk on 5 companies, unexplained "no projection").
+- Risk lexicon: hypotheticals, cash-flow narrative, stock dividends, employee awards, "Supervisory Board" out; tests
+  for both directions (tests/test_risk.py).
+- Chart: undated XBRL quarter totals plotted at quarter end (hollow square); one-episode companies framed on their
+  own data; empty charts say why. "What we read for this company" panel with hand-written coverage notes.

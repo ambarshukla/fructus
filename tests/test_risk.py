@@ -1,0 +1,36 @@
+"""Risk lexicon: false positives found on the live site (2 Dec 2026), and the real warnings that must still count."""
+
+from fructus.predict import sentence_signals
+
+
+def test_false_alarms_from_the_live_site():
+    for s in [
+        "In addition, the Company could undertake other measures to ensure sufficient liquidity, such as raising additional "
+        "financing; reducing or not declaring future dividends; reducing or stopping share repurchases.",                  # Disney
+        "Zuckerberg generally cannot obtain liquidity in a significant majority of the non-voting Class C common stock that he "
+        "will receive in the Stock Dividend without a corresponding reduction in his voting power.",                       # META
+        "Additionally, $1.0 billion in payments associated with the legal settlement and $0.8 billion in dividend payments "
+        "further reduced cash.",                                                                                           # 3M
+        "These equivalents mirror shareholder dividends and are calculated based on the number of share units, subject to the "
+        "same rules as the original award (including suspension, forfeiture, or clawback).",                              # DB
+        "The amount of dividends may be reduced or limited if the capital ratios are expected to fall below regulatory "
+        "requirements.",                                                                                                   # KB
+        "We will not pay interest or any sum of money instead of interest on any dividend payment that may be in arrears on "
+        "the Series A.",                                                                                                   # AT&T
+    ]:
+        assert sentence_signals(s) == [], s
+
+
+def test_real_warnings_still_count():
+    assert "suspend" in sentence_signals("The company will suspend its dividend until further notice.")              # Boeing 2020
+    assert "cancel" in sentence_signals("In response to the request, the Board has cancelled the fourth interim dividend "
+                                        "of US$0.21 per ordinary share.")                                                 # HSBC 2020
+    assert "reduce" in sentence_signals("The Board has decided to reduce the quarterly dividend to $0.125 per share.")
+    assert "regulator" in sentence_signals("The Board decided not to pay the final dividend following a request from the PRA.")
+
+
+def test_supervisory_board_is_not_a_regulator():
+    s = ("In this case, the Executive Board and the Supervisory Board will submit an amended resolution proposal on the "
+         "appropriation of retained earnings to the General Meeting, which will also provide for a dividend.")
+    assert "regulator" not in sentence_signals(s)
+    assert "regulator" in sentence_signals("The PRA asked the bank not to pay the dividend; the supervisor's request was accepted.")

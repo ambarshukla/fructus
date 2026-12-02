@@ -28,7 +28,8 @@ companies:
      splits: [{date: 2024-06-10, ratio: 10}]}
   - {ticker: META, cik: 1326801, name: Meta Platforms, market: US, form: 8-K,
      windows: [[2023-06-01, 2026-12-31]],
-     look_for: "First-ever dividend (initiation) in 2024"}
+     look_for: "First-ever dividend (initiation) in 2024",
+     coverage_note: "Meta announces dividends by press release. Record and pay dates come from the dividend table in its next 10-Q or 10-K, so the latest quarter is undated until that report."}
   - {ticker: GOOGL, cik: 1652044, name: Alphabet, market: US, form: 8-K,
      windows: [[2023-09-01, 2026-12-31]],
      look_for: "First-ever dividend (initiation) in 2024"}
@@ -41,22 +42,28 @@ companies:
   - {ticker: GE, cik: 40545, name: General Electric, market: US, form: 8-K,
      windows: [[2017-06-01, 2026-12-31]],
      look_for: "Cut to a penny in 2018, 1-for-8 reverse split in 2021, spin-offs",
-     splits: [{date: 2021-08-02, ratio: 0.125}]}
+     splits: [{date: 2021-08-02, ratio: 0.125}],
+     coverage_note: "GE announces dividends by press release, not in SEC filings. Amounts come from its own quarterly XBRL totals (Q4 derived from the annual figure); its filings carry no ex, record or pay dates."}
   - {ticker: INTC, cik: 50863, name: Intel, market: US, form: 8-K,
      windows: [[2022-06-01, 2026-12-31]],
-     look_for: "Cut in 2023, suspended in 2024"}
+     look_for: "Cut in 2023, suspended in 2024",
+     coverage_note: "Intel's 2022 dividend declarations are not in its SEC filings (press releases only); later dividends are."}
   - {ticker: T, cik: 732717, name: "AT&T", market: US, form: 8-K,
      windows: [[2021-06-01, 2026-12-31]],
-     look_for: "Dividend reset after the 2022 WarnerMedia spin-off"}
+     look_for: "Dividend reset after the 2022 WarnerMedia spin-off",
+     coverage_note: "AT&T announces dividends by press release, not in SEC filings. Amounts come from its own quarterly XBRL totals (Q4 derived from the annual figure); its filings carry no ex, record or pay dates."}
   - {ticker: MMM, cik: 66740, name: 3M, market: US, form: 8-K,
      windows: [[2023-01-01, 2026-12-31]],
-     look_for: "Dividend reset after the 2024 health-care spin-off"}
+     look_for: "Dividend reset after the 2024 health-care spin-off",
+     coverage_note: "3M announces dividends by press release, not in SEC filings. Amounts come from its own quarterly XBRL totals (Q4 derived from the annual figure); its filings carry no ex, record or pay dates."}
   - {ticker: DVN, cik: 1090012, name: Devon Energy, market: US, form: 8-K,
      windows: [[2020-09-01, 2026-12-31]],
-     look_for: "Fixed-plus-variable dividend framework: the amount changes every quarter"}
+     look_for: "Fixed-plus-variable dividend framework: the amount changes every quarter",
+     coverage_note: "Devon's 8-Ks give the combined fixed-plus-variable dividend; the split between the two is in a separate press release that is not filed with the SEC."}
   - {ticker: WBA, cik: 1618921, name: Walgreens Boots Alliance, market: US, form: 8-K,
      windows: [[2023-06-01, 2026-12-31]],
-     look_for: "Cut in 2024, then suspended"}
+     look_for: "Cut in 2024, then suspended",
+     coverage_note: "Walgreens announced dividends by press release, not in SEC filings. Amounts come from its own quarterly XBRL totals; its filings carry no ex, record or pay dates."}
 
   # ---------------- United Kingdom (6-K, descriptive titles) ----------------
   - {ticker: HSBC, home: [HSBA, LN], cik: 1089113, name: HSBC Holdings, market: UK, form: 6-K,
@@ -78,10 +85,12 @@ companies:
   # ---------------- Germany (6-K) ----------------
   - {ticker: SAP, home: [SAP, GY], cik: 1000184, name: SAP, market: DE, form: 6-K,
      windows: [[2021-01-01, 2026-12-31]],
-     look_for: "One annual dividend approved at the AGM; an anniversary special in 2022"}
+     look_for: "One annual dividend approved at the AGM; an anniversary special in 2022",
+     coverage_note: "SAP files the board's dividend proposal with the SEC, but not the AGM's approval or the payment, which are published in Germany. Only proposals appear here."}
   - {ticker: DB, home: [DBK, GY], cik: 1159508, name: Deutsche Bank, market: DE, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
-     look_for: "Dividend resumed after several years without one"}
+     look_for: "Dividend resumed after several years without one",
+     coverage_note: "Deutsche Bank files the dividend proposal with the SEC, but not the AGM's approval or the payment, which are published in Germany. Proposals appear without dates."}
 
   # ---------------- France (6-K) ----------------
   - {ticker: TTE, home: [TTE, FP], cik: 879764, name: TotalEnergies, market: FR, form: 6-K,
@@ -94,11 +103,13 @@ companies:
   # ---------------- Japan (6-K) ----------------
   - {ticker: TM, home: ["7203", JT], cik: 1094517, name: Toyota Motor, market: JP, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
-     look_for: "Interim and year-end dividends; the company publishes and revises its own dividend forecast"}
+     look_for: "Interim and year-end dividends; the company publishes and revises its own dividend forecast",
+     coverage_note: "Toyota's interim and year-end dividends are partly in tables fructus does not read yet, so some are missing."}
   - {ticker: SONY, home: ["6758", JT], cik: 313838, name: Sony Group, market: JP, form: 6-K,
      windows: [[2023-01-01, 2026-12-31]],
      look_for: "Semi-annual dividends, company forecasts, 5-for-1 split in 2024",
-     splits: [{date: 2024-10-01, ratio: 5}]}
+     splits: [{date: 2024-10-01, ratio: 5}],
+     coverage_note: "Sony's dividends are in tables in its earnings releases (6-K), which fructus does not read yet; only its stated forecasts appear here."}
 
   # ---------------- South Korea (6-K) ----------------
   - {ticker: KB, home: ["105560", KS], cik: 1445930, name: KB Financial Group, market: KR, form: 6-K,
@@ -109,4 +120,5 @@ companies:
      look_for: "Quarterly dividends and the record-date reform"}
   - {ticker: PKX, home: ["005490", KS], cik: 889132, name: POSCO Holdings, market: KR, form: 6-K,
      windows: [[2023-01-01, 2026-12-31]],
-     look_for: "Quarterly dividends from a Korean industrial"}
+     look_for: "Quarterly dividends from a Korean industrial",
+     coverage_note: "POSCO's dividends are in tables and slides in its 6-Ks, which fructus does not read yet."}

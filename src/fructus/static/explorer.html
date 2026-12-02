@@ -200,6 +200,7 @@ function renderDetail(d) {
       ${issues.length ? `<a class="tile go" href="#checks" id="gochecks"><div class="v" style="color:var(--warning)">${issues.length}</div><div class="k">checks to look at ↓</div></a>`
         : `<div class="tile"><div class="v" style="color:var(--good)">✓</div><div class="k">every check passes</div></div>`}
     </div>
+    ${coverageCard(c, d)}
     <div class="rangebar"><h2>Paid and forecast</h2>
       <span class="lbl">Past</span>${seg("past", [[2, "2y"], [5, "5y"], ["all", "All"]])}
       <span class="lbl">Future</span>${seg("future", [[1, "1y"], [2, "2y"]])}</div>
@@ -208,6 +209,7 @@ function renderDetail(d) {
       <span><span class="dot" style="background:var(--series-2)"></span>special</span><span><span class="dot" style="background:var(--series-3)"></span>variable</span>
       <span><span class="dot" style="background:transparent;border:2px solid var(--forecast)"></span>forecast (bars = range)</span>
       <span style="color:var(--critical)">✕ cancelled · ┆ suspended</span>
+      ${d.events.some(undatedQ) ? `<span><span class="dot" style="background:transparent;border:2px solid var(--series-1);border-radius:1px"></span>quarter total, no dates in SEC filings (at quarter end)</span>` : ""}
       <span class="muted">split-adjusted, on pay date (record date if none)</span></div>
     <div id="risk"></div>
     <div id="proj"></div>`;
@@ -334,6 +336,10 @@ function renderProjections(p, d) {
       No dividend found after it in the filings scanned${c.last_filing ? ` (through ${fmtD(c.last_filing)})` : ""}.</div>`;
   } else if (!rows_.length && !d.events.some((e) => ["paid", "declared"].includes(e.status) && e.amount != null && e.kind !== "policy")) {
     h += `<div class="card muted">No projection: no dividend found in the filings scanned${c.last_filing ? ` (through ${fmtD(c.last_filing)})` : ""}.</div>`;
+  } else if (!rows_.length && d.events.filter(undatedQ).length > d.events.filter((e) => e.pay_date || e.record_date).length) {
+    // the model projects dates from past pay/record dates: a history of undated quarter totals gives it none
+    h += `<div class="card muted">No projection: the model projects from past pay and record dates, and this company's SEC filings
+      carry none (see <i>What we read</i> above). Its amounts are on the chart as quarter totals.</div>`;
   } else if (!rows_.length) {
     h += `<div class="card muted">No projection: the extracted history doesn't include a full recent year of dividends, so the cadence can't be read from the data. (Counted as reduced coverage on the <a href="/forecasts">scoreboard</a>.)</div>`;
   } else {
@@ -417,6 +423,30 @@ function histRow(e, i) {
   return row;
 }
 
+// "What we read for this company": the sources, the scan window and what the filings do or don't carry, so a sparse
+// chart or an empty page explains itself. Counts come from the data; the note (companies.yaml) is written by hand from
+// the reconciliation of 2 Dec 2026 (D-030).
+function coverageCard(c, d) {
+  const firm = d.events.filter((e) => e.kind !== "policy" && ["paid", "declared"].includes(e.status) && e.amount != null);
+  const dated = firm.filter((e) => e.pay_date || e.record_date).length, undated = firm.filter(undatedQ).length;
+  const scope = scanScope(c.windows);
+  const forms = c.market === "US" ? "8-K press releases, 10-Q / 10-K reports and the issuer's XBRL" : `${c.form} reports furnished to the SEC`;
+  const counts = firm.length
+    ? `${firm.length} dividend${firm.length === 1 ? "" : "s"} found, ${dated} with dates${undated ? `, ${undated} quarter total${undated === 1 ? "" : "s"} without dates` : ""}`
+    : "no declared dividend found";
+  const lines = [];
+  if (scope && scope.closed) lines.push(`Scanned for one episode only (${esc(c.look_for || "")}): later dividends are outside the scope of this site, not missing.`);
+  if (c.coverage_note) lines.push(esc(c.coverage_note));
+  return `<div class="card" style="margin:14px 0 4px;padding:10px 14px;font-size:13px">
+    <b>What we read for ${esc(c.name)}</b> <span class="muted">· ${forms} · filings ${scope ? scope.label : ""} · ${counts}</span>
+    ${lines.length ? `<div style="margin-top:4px">${lines.join("<br>")}</div>` : ""}</div>`;
+}
+
+// An event that only an XBRL quarter total describes: an amount, no ex/record/pay date (press-release issuers).
+// The chart places it at the end of the quarter it covers, with its own marker, instead of leaving it out (a table full
+// of dividends above an empty chart read as a bug).
+const undatedQ = (e) => !e.pay_date && !e.record_date && !!e.quarter_end;
+
 // The chart: paid dividends and the live forecasts on one time axis, inside the chosen past/future window.
 // Amounts are split-adjusted, because forecasts are per share today: plotting a pre-split $0.73 next to a
 // $0.27 forecast would draw a cut that never happened.
@@ -426,19 +456,37 @@ function drawMini() {
   const W = el.clientWidth, H = 190, P = { l: 52, r: 14, t: 18, b: 24 };
   const DAY = 864e5, YEAR = 365.25 * DAY, now = Date.now();
   const t = (d) => new Date(d).getTime();
-  const when = (e) => e.pay_date || e.record_date;
+  const when = (e) => e.pay_date || e.record_date || (undatedQ(e) ? e.quarter_end : null);
   const amt = (e) => e.split_adj_amount ?? e.amount;
   const counts = {};
   all.forEach((e) => e.currency && (counts[e.currency] = (counts[e.currency] || 0) + 1));
   const ccy = Object.entries(counts).sort((a, b) => b[1] - a[1])[0]?.[0];
 
   // a little room past the year mark, so the last forecast isn't drawn on the edge (or dropped by a few days)
-  const lo = range.past === "all" ? -Infinity : now - range.past * YEAR, hi = now + range.future * YEAR + 45 * DAY;
-  const pts = all.filter((e) => e.amount != null && e.currency === ccy && when(e) && t(when(e)) >= lo && t(when(e)) <= hi);
+  let lo = range.past === "all" ? -Infinity : now - range.past * YEAR, hi = now + range.future * YEAR + 45 * DAY;
+  // a company scanned only for an earlier episode (BP, Shell: Jan 2020 - Mar 2021): frame its own data instead of an
+  // empty recent window, and say why the chart stops
+  const scope = scanScope(cur.d.company.windows);
+  const dated = all.filter((e) => e.amount != null && e.currency === ccy && when(e));
+  let scoped = false;
+  if (scope && scope.closed && dated.length && !dated.some((e) => t(when(e)) >= lo)) {
+    lo = Math.min(...dated.map((e) => t(when(e)))) - 60 * DAY;
+    hi = Math.max(t(scope.end), ...dated.map((e) => t(when(e)))) + 60 * DAY;
+    scoped = true;
+  }
+  const pts = dated.filter((e) => t(when(e)) >= lo && t(when(e)) <= hi);
   const pol = all.filter((e) => e.kind === "policy" && t(e.first_seen) >= lo);
-  const fc = proj.filter((x) => x.currency === ccy && x.amount != null && t(x.anchor_date) >= lo && t(x.anchor_date) <= hi)
+  const fc = scoped ? [] : proj.filter((x) => x.currency === ccy && x.amount != null && t(x.anchor_date) >= lo && t(x.anchor_date) <= hi)
     .sort((a, b) => a.anchor_date.localeCompare(b.anchor_date));
-  if (!pts.length && !pol.length && !fc.length) { el.innerHTML = `<div class="muted" style="padding:16px">No dividends or forecasts in this window${range.past === "all" ? "" : `: choose Past “All” to see older history`}.</div>`; el.appendChild(tip); return; }
+  if (!pts.length && !pol.length && !fc.length) {
+    // say why: nothing dated at all (undated proposals, SAP) is not the same as nothing in this window
+    const rows = all.filter((e) => e.kind !== "policy" && e.amount != null).length;
+    el.innerHTML = `<div class="muted" style="padding:16px">${!dated.length && rows
+      ? `Nothing to plot: none of the ${rows} dividends below has a date in the filings read (see <i>What we read</i> above).`
+      : !dated.length ? "No dividends found in the filings read."
+      : `No dividends or forecasts in this window${range.past === "all" ? "" : `: choose Past “All” to see older history`}.`}</div>`;
+    el.appendChild(tip); return;
+  }
 
   // start at the window's edge, or at the first dividend if the filings read don't go back that far
   const first = Math.min(...pts.map((e) => t(when(e))), ...pol.map((e) => t(e.first_seen)), now);
@@ -456,8 +504,9 @@ function drawMini() {
   const y0 = new Date(x0).getUTCFullYear(), y1 = new Date(x1).getUTCFullYear();
   const every = Math.ceil((y1 - y0 + 1) / Math.max(2, Math.floor(W / 90)));
   for (let y = y0; y <= y1; y++) { const xx = X(t(`${y}-01-01`)); if (xx > P.l && xx < W - P.r && (y - y0) % every === 0) s += `<text x="${xx}" y="${H - 6}" text-anchor="middle">${y}</text>`; }
+  if (scoped) s += `<text x="${W - P.r}" y="${P.t - 7}" text-anchor="end" style="font-size:10.5px;fill:var(--text-muted)">filings scanned ${scope.label} only</text>`;
   // today divides what was paid from what is forecast
-  s += `<line x1="${X(now)}" x2="${X(now)}" y1="${P.t - 4}" y2="${H - P.b}" stroke="var(--text-muted)" stroke-dasharray="2 3"/>
+  if (!scoped) s += `<line x1="${X(now)}" x2="${X(now)}" y1="${P.t - 4}" y2="${H - P.b}" stroke="var(--text-muted)" stroke-dasharray="2 3"/>
     <text x="${X(now)}" y="${P.t - 7}" text-anchor="middle" style="font-size:10.5px">today</text>`;
   pol.forEach((e) => (s += `<line x1="${X(t(e.first_seen))}" x2="${X(t(e.first_seen))}" y1="${P.t}" y2="${H - P.b}" stroke="var(--critical)" stroke-dasharray="4 3" stroke-width="1.5"/>`));
 
@@ -498,7 +547,8 @@ function drawMini() {
 
   pts.forEach((e) => {
     const xx = X(t(when(e))), yy = Y(amt(e)), col = kindColor(e.kind);
-    if (e.status === "cancelled") s += `<g class="h" data-id="${e.id}"><path d="M${xx - 5} ${yy - 5} L${xx + 5} ${yy + 5} M${xx + 5} ${yy - 5} L${xx - 5} ${yy + 5}" stroke="var(--critical)" stroke-width="2.5"/><circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
+    if (undatedQ(e)) s += `<g class="h" data-id="${e.id}"><rect x="${xx - 4}" y="${yy - 4}" width="8" height="8" fill="var(--surface-1)" stroke="${col}" stroke-width="2"/><circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
+    else if (e.status === "cancelled") s += `<g class="h" data-id="${e.id}"><path d="M${xx - 5} ${yy - 5} L${xx + 5} ${yy + 5} M${xx + 5} ${yy - 5} L${xx - 5} ${yy + 5}" stroke="var(--critical)" stroke-width="2.5"/><circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
     else s += `<g class="h" data-id="${e.id}"><circle cx="${xx}" cy="${yy}" r="4.5" fill="${["forecast", "proposed"].includes(e.status) ? "var(--surface-1)" : col}" stroke="${["forecast", "proposed"].includes(e.status) ? col : "var(--surface-1)"}" stroke-width="2"/>${amt(e) > ymax ? `<path d="M${xx} ${yy - 12} l-4 6 h8 z" fill="${col}"/>` : ""}<circle cx="${xx}" cy="${yy}" r="9" fill="transparent"/></g>`;
   });
   s += `</svg>`;
@@ -526,7 +576,8 @@ function drawMini() {
     const e = all.find((y) => y.id === +g.dataset.id);
     const adj = amt(e) !== e.amount ? `<br><span class="muted">${money(e.amount, e.currency)} as filed, before the split</span>` : "";
     g.onmousemove = (ev) => show(ev, `<b>${e.kind} ${money(amt(e), e.currency)}</b> <span class="pill ${e.status}">${e.status}</span>${adj}
-      <br>paid ${e.pay_date ?? "—"} · record ${e.record_date ?? "—"}<br><span class="muted">click to open its source</span>`);
+      <br>${undatedQ(e) ? `quarter total to ${fmtD(e.quarter_end)} (issuer's XBRL)<br><span class="muted">no ex / record / pay dates in its SEC filings</span>`
+        : `paid ${e.pay_date ?? "—"} · record ${e.record_date ?? "—"}`}<br><span class="muted">click to open its source</span>`);
     if (e.versions.length) g.onclick = () => (location.href = `/filing/${e.versions[0].accession}#s${e.versions[0].statement_id}`);
   });
 }

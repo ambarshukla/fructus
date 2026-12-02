@@ -27,7 +27,7 @@ from pydantic import BaseModel
 
 from . import sec
 from .db import connect, one, rows
-from .settings import ARCHIVE_ENABLED, RAW_DIR, markets
+from .settings import ARCHIVE_ENABLED, RAW_DIR, companies, markets
 
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="fructus", description="Dividend lifecycles from primary filings")
@@ -356,7 +356,14 @@ def _company(con, ticker: str) -> dict:
     # every listing: the primary (US line or ADR) first, then the home-market ordinary share
     c["listings"] = rows(con, """SELECT ticker, exch_code, is_primary, figi, composite_figi, share_class_figi, security_type, figi_status
                                  FROM securities WHERE issuer_id=%s ORDER BY is_primary DESC, exch_code""", (c["issuer_id"],))
+    c["coverage_note"] = _coverage_note(c["ticker"])
     return c
+
+
+def _coverage_note(ticker: str) -> str | None:
+    """What the SEC filings do and don't carry for this company, written by hand in companies.yaml (`coverage_note`)
+    from the reconciliation of 2 Dec 2026 (decision D-030). Read from the config, not the database: it is editorial."""
+    return next((c.get("coverage_note") for c in companies() if c["ticker"] == ticker), None)
 
 
 @app.get("/api/companies")
