@@ -74,6 +74,11 @@
   table.hist tr.vrow td { white-space: normal; background: var(--surface-1); }
   table.hist.clip tr.more { display: none; }
   table.hist button.lnk { border: none; background: none; padding: 0; color: var(--accent); font-size: 12px; }
+  .tile.go { color: inherit; } .tile.go:hover { border-color: var(--accent); text-decoration: none; }
+  .tile.ids { flex: 1; min-width: 300px; padding: 8px 14px; }
+  .tile.ids dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; margin: 0; font-size: 12.5px; }
+  .tile.ids dt { color: var(--text-muted); font-size: 11.5px; padding-top: 1px; }
+  .tile.ids dd { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .hdr { display: flex; justify-content: space-between; gap: 16px; flex-wrap: wrap; align-items: flex-start; }
   @media (max-width: 820px) {
     body { overflow: auto; }
@@ -167,21 +172,28 @@ function renderDetail(d) {
   const evs = [...d.events].sort((a, b) => (b.pay_date || b.record_date || b.ex_date || b.first_seen).localeCompare(a.pay_date || a.record_date || a.ex_date || a.first_seen));
   const firm = evs.filter((e) => ["paid", "declared"].includes(e.status) && e.amount != null && e.kind !== "policy");
   const latest = firm.find((e) => e.kind !== "special") || firm[0];
-  const issues = d.events.flatMap((e) => e.checks).concat(d.company_checks).filter((k) => k.result === "warn" || k.result === "fail").length;
+  // checks that need a look: per-dividend ones carry their event (for the date, amount and source link)
+  const flagged = (k) => k.result === "warn" || k.result === "fail";
+  // (the API lists XBRL reconciliations both under their dividend and with the company's checks: count each once)
+  const seen = new Set(), once = (k) => { const key = `${k.check_name}|${k.event_id}|${k.detail}`; return !seen.has(key) && seen.add(key); };
+  const issues = d.events.flatMap((e) => e.checks.filter(flagged).map((k) => ({ ...k, ev: e })))
+    .concat(d.company_checks.filter(flagged).map((k) => ({ ...k, ev: d.events.find((e) => e.id === k.event_id) })))
+    .filter(once);
+  const cancelled = d.events.filter((e) => e.status === "cancelled").length;
 
   let h = `<div class="hdr"><div>
-      <div class="muted" style="font-size:12.5px">${FLAG[c.market]} ${esc(m.name)} · ${c.form}${c.market === "US" ? " + 10-Q/10-K + XBRL" : ""} · CIK ${c.cik}</div>
+      <div class="muted" style="font-size:12.5px">${FLAG[c.market]} ${esc(m.name)} · ${c.form}${c.market === "US" ? " + 10-Q/10-K + XBRL" : ""}</div>
       <h1 style="margin:2px 0"><span class="mono">${c.ticker}</span> ${esc(c.name)}</h1>
       <div class="muted" style="max-width:640px">${esc(c.look_for)}</div></div>
     <div style="text-align:right"><a href="/company/${c.ticker}"><b>Full analysis →</b></a><br>
       <span class="muted" style="font-size:12px">as-known-on replay, calendar, checks, forecasts</span></div></div>
     <div class="tiles">
       <div class="tile"><div class="v">${latest ? money(latest.amount, latest.currency) : "—"}</div><div class="k">latest ${latest ? latest.kind : "dividend"}${latest?.pay_date ? " · " + fmtD(latest.pay_date) : ""}</div></div>
-      <div class="tile"><div class="v">${d.events.filter((e) => e.kind !== "policy").length}</div><div class="k">dividend events</div></div>
-      <div class="tile"><div class="v">${d.events.filter((e) => e.status === "cancelled").length}</div><div class="k">cancelled</div></div>
-      <div class="tile"><div class="v">${issues}</div><div class="k">checks to look at</div></div>
+      ${idTile(c)}
+      ${cancelled ? `<div class="tile"><div class="v" style="color:var(--critical)">${cancelled}</div><div class="k">cancelled ${cancelled === 1 ? "dividend" : "dividends"}</div></div>` : ""}
+      ${issues.length ? `<a class="tile go" href="#checks" id="gochecks"><div class="v" style="color:var(--warning)">${issues.length}</div><div class="k">checks to look at ↓</div></a>`
+        : `<div class="tile"><div class="v" style="color:var(--good)">✓</div><div class="k">every check passes</div></div>`}
     </div>
-    <div id="proj"></div>
     <div class="rangebar"><h2>Paid and forecast</h2>
       <span class="lbl">Past</span>${seg("past", [[2, "2y"], [5, "5y"], ["all", "All"]])}
       <span class="lbl">Future</span>${seg("future", [[1, "1y"], [2, "2y"]])}</div>
@@ -190,16 +202,20 @@ function renderDetail(d) {
       <span><span class="dot" style="background:var(--series-2)"></span>special</span><span><span class="dot" style="background:var(--series-3)"></span>variable</span>
       <span><span class="dot" style="background:transparent;border:2px solid var(--forecast)"></span>forecast (bars = range)</span>
       <span style="color:var(--critical)">✕ cancelled · ┆ suspended</span>
-      <span class="muted">split-adjusted, on pay date (record date if none)</span></div>`;
+      <span class="muted">split-adjusted, on pay date (record date if none)</span></div>
+    <div id="risk"></div>
+    <div id="proj"></div>`;
 
   // past dividends: a compact table, newest first
   const windows = (c.windows || []).map((w) => `${String(w[0]).slice(0, 4)}–${String(w[1]).slice(0, 4)}`).join(", ");
-  h += `<h2 style="margin-top:22px">Past dividends <span class="muted" style="font-weight:400;font-size:13px">· ${evs.length} found${windows ? ` in filings from ${windows}` : ""}</span></h2>`;
+  const nDiv = evs.filter((e) => e.kind !== "policy").length;
+  h += `<h2 style="margin-top:22px">Past dividends <span class="muted" style="font-weight:400;font-size:13px">· ${nDiv} found${windows ? ` in filings from ${windows}` : ""}</span></h2>`;
   if (evs.length) {
     h += `<div style="overflow-x:auto"><table class="hist ${evs.length > HIST_ROWS ? "clip" : ""}" id="hist"><thead><tr><th>Announced</th><th>Ex</th><th>Record</th><th>Paid</th>
       <th class="num">Amount</th><th>Kind</th><th>Status</th><th>Source</th></tr></thead><tbody>${evs.map(histRow).join("")}</tbody></table></div>`;
     if (evs.length > HIST_ROWS) h += `<button id="more" style="margin-top:8px">Show all ${evs.length}</button>`;
   } else h += `<div class="empty">No dividend events extracted for this company yet.</div>`;
+  if (issues.length) h += checksSection(issues, c);
   h += FOOTER;
   $("#detail").innerHTML = h;
 
@@ -218,6 +234,42 @@ function renderDetail(d) {
     const clipped = $("#hist").classList.toggle("clip");
     ev.target.textContent = clipped ? `Show all ${evs.length}` : `Show latest ${HIST_ROWS}`;
   };
+  if ($("#ckmore")) $("#ckmore").onclick = (ev) => {
+    const clipped = $("#cktab").classList.toggle("clip");
+    ev.target.textContent = clipped ? `Show all ${issues.length}` : `Show first ${HIST_ROWS}`;
+  };
+  // scroll the pane rather than follow the #hash, so the address stays /?c=TICKER
+  if ($("#gochecks")) $("#gochecks").onclick = (ev) => { ev.preventDefault(); $("#checks").scrollIntoView({ behavior: "smooth" }); };
+}
+
+// Who the company is, in the identifiers a data team would join on. The FIGI is OpenFIGI's id for the
+// US-listed line (for a foreign issuer, its depositary receipt); the CIK is the SEC's id for the filer.
+function idTile(c) {
+  const figi = (id, label) => id ? `<a class="mono" href="https://www.openfigi.com/id/${id}" target="_blank" rel="noopener" title="${label} on OpenFIGI">${id}</a>` : `<span class="muted" title="not mapped on OpenFIGI (no longer listed)">—</span>`;
+  return `<div class="tile ids"><dl>
+    <dt>Ticker</dt><dd class="mono"><b>${c.ticker}</b></dd>
+    <dt>Company</dt><dd>${esc(c.name)}</dd>
+    <dt>FIGI</dt><dd>${figi(c.figi, "the listing's FIGI")}${c.security_type ? ` <span class="muted">· ${esc(c.security_type)}</span>` : ""}</dd>
+    <dt>Share class</dt><dd>${figi(c.share_class_figi, "the share-class FIGI")}</dd>
+    <dt>SEC CIK</dt><dd class="mono"><a href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c.cik}" target="_blank" rel="noopener">${c.cik}</a></dd>
+  </dl></div>`;
+}
+
+// The checks that warn or fail, each with the dividend it is about and a link to that dividend's source.
+function checksSection(issues, c) {
+  const order = { fail: 0, warn: 1 };
+  const rows = [...issues].sort((a, b) => order[a.result] - order[b.result] || a.check_name.localeCompare(b.check_name)).map((k, i) => {
+    const e = k.ev, v = e?.versions?.[0];
+    const div = e ? `${e.kind === "policy" ? "policy statement" : money(e.amount, e.currency)} <span class="muted">${fmtD(e.pay_date || e.record_date || e.first_seen) ?? ""}</span>` : `<span class="muted">whole company</span>`;
+    return `<tr class="${i >= HIST_ROWS ? "more" : ""}"><td><span class="pill ${k.result === "fail" ? "cancelled" : ""}" style="${k.result === "warn" ? "border:1px solid var(--warning);color:var(--warning);background:transparent" : ""}">${k.result}</span></td>
+      <td>${esc(k.check_name.replace(/_/g, " "))}</td><td style="white-space:nowrap">${div}</td>
+      <td style="white-space:normal">${esc(k.detail || "")}</td>
+      <td style="white-space:nowrap">${v ? `<a href="/filing/${v.accession}#s${v.statement_id}">source ↗</a>` : ""}</td></tr>`;
+  }).join("");
+  return `<h2 id="checks" style="margin-top:22px">Checks to look at <span class="muted" style="font-weight:400;font-size:13px">· ${issues.length} of this company's automated checks warn or fail
+      · <a href="/company/${c.ticker}">all checks on the full analysis →</a></span></h2>
+    <div style="overflow-x:auto"><table class="hist ${issues.length > HIST_ROWS ? "clip" : ""}" id="cktab"><thead><tr><th>Result</th><th>Check</th><th>Dividend</th><th>What it found</th><th>Source</th></tr></thead><tbody>${rows}</tbody></table></div>
+    ${issues.length > HIST_ROWS ? `<button id="ckmore" style="margin-top:8px">Show all ${issues.length}</button>` : ""}`;
 }
 
 // a segmented control: one button per choice, the current one pressed
@@ -239,7 +291,7 @@ function srcLinks(srcs) {
 const upcoming = (p) => (p?.projections || []).filter((x) => x.chosen && x.anchor_date >= p.made_at);
 
 function renderProjections(p, d) {
-  if (!p) { $("#proj").innerHTML = ""; return; }
+  if (!p) { $("#proj").innerHTML = $("#risk").innerHTML = ""; return; }
   const c = d.company;
   let h = `<h2 style="margin-top:22px">Next dividends <span class="muted" style="font-weight:400;font-size:13px">· projected ${p.made_at ?? ""}</span></h2>`;
   const rows_ = upcoming(p), stale = p.projections.filter((x) => x.chosen).length - rows_.length;
@@ -276,10 +328,13 @@ function renderProjections(p, d) {
         </details></div>`;
     }
   }
+  $("#proj").innerHTML = h;
+  // the risk card sits above the forecast details: whether the dividend will keep coming comes before when and how much
   const r = p.risk;
+  h = "";
   if (r) {
     const col = r.level === "high" ? "var(--critical)" : r.level === "elevated" ? "var(--warning)" : "var(--good)";
-    h += `<div class="card" style="margin-top:10px;border-left:4px solid ${col}">
+    h += `<div class="card" style="margin-top:16px;border-left:4px solid ${col}">
       <b>Cut / suspension risk: <span style="color:${col}">${r.level}</span></b> <span class="muted">(score ${r.score}; ≥3 elevated, ≥5 high)</span>
       <span class="muted" style="font-size:12px"> · a transparent scorecard, not a trained model (too few cuts to train on)</span>
       ${r.details.length ? `<ul style="margin:6px 0 0;padding-left:18px;font-size:12.5px">${r.details.map((s) =>
@@ -287,7 +342,7 @@ function renderProjections(p, d) {
         : `<div class="muted" style="font-size:12.5px;margin-top:4px">No warning signals in the last 12 months of filings${c.market === "US" ? " or in the XBRL earnings data" : ""}.</div>`}
     </div>`;
   }
-  $("#proj").innerHTML = h;
+  $("#risk").innerHTML = h;
 }
 
 // One past dividend as a table row, plus a hidden row under it with every filing that mentioned it.
