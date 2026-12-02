@@ -349,6 +349,9 @@ def _company(con, ticker: str) -> dict:
     c["form"] = c["filer_form"]
     c["splits"] = [{"date": s["effective_date"], "ratio": s["ratio"], "source": s["source"]}
                    for s in rows(con, "SELECT * FROM splits WHERE issuer_id=%s ORDER BY effective_date", (c["issuer_id"],))]
+    # every listing: the primary (US line or ADR) first, then the home-market ordinary share
+    c["listings"] = rows(con, """SELECT ticker, exch_code, is_primary, figi, composite_figi, share_class_figi, security_type, figi_status
+                                 FROM securities WHERE issuer_id=%s ORDER BY is_primary DESC, exch_code""", (c["issuer_id"],))
     return c
 
 
