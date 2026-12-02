@@ -69,7 +69,9 @@ _COMPARISON_BEFORE = re.compile(r"\b(?:up|down)\s+from\s*(?:US\s?)?$"
                                 r"|\b(?:versus|vs\.?)\s*(?:US\s?)?$", re.I)
 # dividends already paid, listed as history: "after having paid a dividend of EUR 0.30 per share for 2022 and EUR 0.20
 # per share for 2021" (Deutsche Bank)
-_PAID_HISTORY_BEFORE = re.compile(r"\bhaving paid\b[^;]{0,90}$", re.I)   # within the sentence: "." would stop at "0.30"
+# ... and "does not include the quarterly cash dividends that have already been paid in fiscal year 2022 (three dividend
+# payments each in the amount of KRW 500 per common share ..." (KB)
+_PAID_HISTORY_BEFORE = re.compile(r"\b(?:having paid|(?:have|has) already been paid|already paid)\b[^;]{0,130}$", re.I)   # within the sentence: "." would stop at "0.30"
 _PER_SHARE = re.compile(r"\bper\s+(?:\w+\s+){0,3}(share|ADS|ADR|American Depositary)", re.I)
 _BIG = re.compile(r"^\s*(?:million|billion|bn|m\b|trillion)", re.I)
 
@@ -82,8 +84,12 @@ STATUS_RULES = [  # first match wins, most specific first
                             r"guidance|plans? to pay|intends? to pay|projected|"
                             # "suggesting a dividend of EUR 1 per share in respect of FY 2025, payable in 2026" (Deutsche Bank)
                             r"suggest\w*)", re.I)),
+    # still to be voted: "Subject to approval at the Shareholders' Meeting, the final dividend will be paid ...",
+    # "Subject to the Shareholders' decision ..., the final ordinary dividend ... will be EUR 0.79" (TotalEnergies)
+    ("proposed", re.compile(r"\bsubject to (?:the )?(?:approval|decision|vote)\w* (?:at|of|by) (?:the |our )?(?:annual general |general )?"
+                            r"(?:shareholders|meeting|AGM)|\bsubject to (?:the )?shareholders\W{0,2}s?\W? (?:meeting\W{0,2}s? )?(?:decision|approval|vote)", re.I)),
     # "shareholders approved the proposed dividend of EUR 3.92" (Sanofi) is the approval, not a proposal
-    ("approved", re.compile(r"\bapproved\s+(?:the\s+)?(?:proposed|recommended)\b", re.I)),
+    ("approved",re.compile(r"\bapproved\s+(?:the\s+)?(?:proposed|recommended)\b", re.I)),
     ("proposed", re.compile(r"\b(propos|recommend)", re.I)),
     ("approved", re.compile(r"\bapprov", re.I)),
     ("declared", re.compile(r"\b(declar|announc|authori[sz]|resolv|determin|set the|board .{0,40} (?:raise|increase)|will pay|to be paid|payable)", re.I)),
@@ -91,6 +97,12 @@ STATUS_RULES = [  # first match wins, most specific first
 KIND_RULES = [
     ("special", re.compile(r"\b(special|supplemental|extra(?:ordinary)?|one-time|commemorative|anniversary)\b", re.I)),
     ("variable", re.compile(r"\bvariable\b", re.I)),
+    # an explicit final wins over the interims the sentence mentions as context: "considering the first three interim
+    # dividends already decided ..., the final ordinary dividend for the fiscal year 2023 will be EUR 0.79", "a dividend of
+    # EUR 2.64 ..., i.e. a balance of EUR 0.66 per share to be distributed after deduction of those first three interim
+    # dividends" (TotalEnergies). Not "in lieu of a final dividend" (HSBC's fourth interim).
+    ("final", re.compile(r"(?<!lieu of a )(?<!instead of a )\bfinal\s+(?:ordinary\s+|(?:19|20)\d\d\s+)?dividend\s+"
+                         r"(?:of|for|to be|will|would|at|amounting)\b|\ba balance of\s+(?:€|EUR|\d)", re.I)),
     ("interim", re.compile(r"\binterim\b|\bquarterly dividend for the (?:first|second|third) quarter", re.I)),
     ("final", re.compile(r"\b(final|year-end|year end|fiscal year-end)\b", re.I)),
     ("regular", re.compile(r"\b(quarterly|regular|fixed|base|semi-annual|semiannual|cash dividend)\b", re.I)),
@@ -101,6 +113,15 @@ NOISE = re.compile(r"prefer(?:ence|red)\s+(?:share|stock)|depositary\s+(?:share|
                    r"tax credit|withholding|non-cumulative|\bnotes?\b due|coupon|"
                    # preferred-share terms ("may redeem ... the Series D ... $1,000 per share") and spin-offs paid in stock
                    r"\bredeem\w*|\bredemption\b|\bSeries [A-Z]\b|dividend of [\w ]{0,30}common stock", re.I)
+# a subsidiary paying its parent: "the board of directors of Kookmin Bank, a wholly-owned subsidiary of KB Financial Group,
+# passed a resolution to declare a cash dividend of KRW 2,550" (KB, Shinhan). Also checked against the end of the
+# previous fragment when a line break cut the sentence ("... KB Securities, a wholly-owned subsidiary of KB" | "Financial
+# Group Inc., passed a resolution to declare an interim cash dividend of KRW 1,004").
+SUBSIDIARY_PAYER = re.compile(r"\ba wholly[- ]owned (?:\w+\s+){0,2}subsidiary of\b|\bresolved to pay cash dividends? to\b", re.I)
+# ... or said in the sentences after it: "As the sole shareholder of Shinhan Bank, the Company is entitled to receive the
+# entire amount of the interim dividend", "The entire dividend amount is to be paid to KB Financial Group, which holds all
+# of the common shares of Kookmin Bank"
+PARENT_RECEIVES = re.compile(r"\bas the sole shareholder of\b|\bwhich holds all of the (?:common )?shares\b", re.I)
 
 # sentences about buybacks / treasury shares / share cancellation: only a direct "cancel ... dividend" counts
 SHARE_CANCEL = re.compile(r"cancel\w*\s+(?:of\s+)?(?:\w+\s+){0,3}(?:shares?|stocks?)\b|held in treasury|(?:shares|stock)\b[^.]{0,120}?\bwill be cancel\w*|"
@@ -121,7 +142,17 @@ NOT_DIVIDEND_ACTION = re.compile(r"\b(?:treasury\s+)?(?:shares?|stocks?|buy-?bac
                                  # modal boilerplate: "the dividend access mechanism may be suspended or terminated at any time"
                                  r"|\b(?:may|could|might)\s+(?:be\s+)?(?:suspend|cancel|terminat|withdr[ae]w)\w*"
                                  r"|\bsuspen\w*\s+of\s+(?:the\s+|its\s+|our\s+)?(?:share\s+)?(?:buy-?back|repurchase)\w*"
-                                 r"(?:\s+program(?:me)?)?", re.I)
+                                 r"(?:\s+program(?:me)?)?"
+                                 # a hypothetical in bond terms: "if it is decided not to pay out dividends, the interest for
+                                 # the above bonds may also not be paid" (Shinhan 2022)
+                                 r"|\bif\s+(?:it\s+is\s+)?decided\s+not\s+to\s+pay"
+                                 # a depositary moving a date: "Citibank ... has cancelled the ADS Record Date for Shinhan
+                                 # Financial Group's FY2023 year-end cash dividends" (the dividend itself was paid)
+                                 r"|\bcancel\w*\s+the\s+(?:ADS\s+|ADR\s+)?record\s+date"
+                                 # dividends another company pays the issuer: "TotalEnergies and Chevron decide to suspend
+                                 # distribution of dividends from gas transport company in Myanmar" (a joint venture's payout)
+                                 r"|\bdividends?\s+(?:received\s+)?from\s+(?:the\s+|a\s+|an\s+|its\s+|our\s+|their\s+)?"
+                                 r"(?:[\w-]+\s+){0,4}(?:compan(?:y|ies)|subsidiar(?:y|ies)|joint ventures?|affiliates?|associates?)\b", re.I)
 
 # A sentence that only says "dividends of $87 were declared ... representing $15.00 per share" can belong to a
 # preferred stock named in the sentence before it (Boeing's mandatory convertible preferred). Unless the
@@ -280,7 +311,7 @@ def find_amounts(s: str, cents_currency: str = "USD") -> list[tuple[int, float, 
                              and not after.startswith("/")):
                 continue
             if _COMPARISON_BEFORE.search(s[max(0, m.start() - 30): m.start()]) \
-                    or _PAID_HISTORY_BEFORE.search(s[max(0, m.start() - 120): m.start()]):
+                    or _PAID_HISTORY_BEFORE.search(s[max(0, m.start() - 170): m.start()]):
                 continue
             if re.match(r"\s*to\s+(?:US\s?)?[\$£€¥₩]?\s?\d", after):
                 continue  # "from $1.16 to $1.30 per share": the first figure is the old dividend
@@ -341,13 +372,15 @@ _D = r"((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?
 JP_TABLE = re.compile(r"Common\s+[\d,.]+\s+(?:million|billion)\s+yen\s+([\d,]+(?:\.\d+)?)\s+yen\s+" + _D + r"\s+" + _D, re.I)
 
 
-def extract_jp_tables(text: str) -> list[Statement]:
+def extract_jp_tables(text: str, skip: list[tuple[int, int]] | None = None) -> list[Statement]:
     """Japanese earnings reports list dividends in a table: type, total, per share, record date,
     effective (pay) date, and the board meeting that resolved it. Rows under 'Scheduled to be
     resolved' are not yet decided, even though the record date may already have passed."""
     flat = re.sub(r"\s+", " ", text)
     out = []
     for m in JP_TABLE.finditer(flat):
+        if any(a <= m.start() < b for a, b in skip or []):
+            continue   # a subsidiary's table (see foreign_sections)
         before = flat[max(0, m.start() - 250): m.start()]
         # flattened table headers interleave: "Scheduled to be Type of ... Effective date resolved"
         scheduled = re.search(r"scheduled to be", before, re.I) is not None
@@ -387,14 +420,101 @@ def extract_dividend_tables(text: str) -> list[Statement]:
     return out
 
 
-def extract(text: str, market: str = "US") -> list[Statement]:
+# TotalEnergies' half-year report tabulates the whole of the last fiscal year once it is paid: "Dividend 2021 | First
+# interim | Second interim | Third interim | Final | Amount | EUR 0.66 | ... | Set date | ... | Ex-dividend date | ... |
+# Payment date | ...". It is the only place the final's dates are filed next to its amount.
+FY_TIMETABLE = re.compile(r"(?:Ordinary\s+)?Dividend\s+((?:19|20)\d\d)\s*\|\s*First interim\s*\|\s*Second interim\s*\|\s*Third interim\s*"
+                          r"\|\s*Final\s*\|\s*Amount\s*\|((?:\s*€\s*\d+\.\d+\s*\|){4})", re.I)
+_FY_SLOTS = ("interim", "interim", "interim", "final")
+
+
+def extract_fy_timetables(text: str) -> list[Statement]:
+    flat = re.sub(r"(?:\|\s*)+", "| ", re.sub(r"\s+", " ", text.replace("​", " ")))
+    out = []
+    for m in FY_TIMETABLE.finditer(flat):
+        amounts = [float(a) for a in re.findall(r"\d+\.\d+", m.group(2))]
+        rows: dict[str, list[str]] = {}
+        for label, key in (("Ex-dividend date", "ex"), ("Payment date", "pay")):
+            at = flat.find(label, m.end(), m.end() + 600)
+            ds = find_dates(flat[at + len(label): at + len(label) + 220]) if at >= 0 else []
+            rows[key] = [d[1] for d in ds[:4]]
+        if len(rows["ex"]) != 4 or len(rows["pay"]) != 4:
+            continue   # a table we can't read whole is not read at all
+        quote = flat[m.start(): m.end() + 420][:600]
+        for slot, amount, ex, pay in zip(_FY_SLOTS, amounts, rows["ex"], rows["pay"]):
+            out.append(Statement(kind=slot, status="declared", amount=amount, currency="EUR", unit="per_share",
+                                 ex_date=ex, pay_date=pay, quote=quote, confidence=0.9))
+    return out
+
+
+# ... and its February results announce the final with its timetable a few lines on: "the final dividend for fiscal year
+# 2023 will be 0.79 €/share. Subject to approval at the Shareholders' Meeting, the final dividend will be detached and paid
+# in cash, according to the following timetable: | Shareholders | ADS holders | Ex-dividend date | June 19, 2024 | June 18,
+# 2024 | Payment date | July 1, 2024 | July 11, 2024". The first date of each row is the shares' (Euronext), not the ADSs'.
+FINAL_WILL_BE = re.compile(r"\bfinal\s+(?:ordinary\s+)?dividend\s+for\s+fiscal\s+year\s+(?:19|20)\d\d\s+(?:will|would)\s+be\s+"
+                           r"(?:€\s?(\d+\.\d+)|(\d+\.\d+)\s?€)\s?/\s?share", re.I)
+FINAL_TIMETABLE = re.compile(r"\bthe\s+final\s+(?:ordinary\s+)?dividend\s+will\s+be\s+(?:detached\s+and\s+)?paid\s+in\s+cash,?\s+"
+                             r"according\s+to\s+the\s+following\s+timetable", re.I)
+
+
+def extract_final_timetable(text: str) -> list[Statement]:
+    flat = re.sub(r"(?:\|\s*)+", "| ", re.sub(r"\s+", " ", text.replace("​", " ")))
+    out = []
+    for m in FINAL_WILL_BE.finditer(flat):
+        t = FINAL_TIMETABLE.search(flat, m.end(), m.end() + 1500)
+        if not t:
+            continue
+        dates = {}
+        for label, key in (("Ex-dividend date", "ex"), ("Payment date", "pay")):
+            at = flat.find(label, t.end(), t.end() + 400)
+            ds = find_dates(flat[at + len(label): at + len(label) + 60]) if at >= 0 else []
+            dates[key] = ds[0][1] if ds else None
+        if not (dates["ex"] and dates["pay"]):
+            continue
+        out.append(Statement(kind="final", status="proposed", amount=float(m.group(1) or m.group(2)), currency="EUR",
+                             unit="per_share", ex_date=dates["ex"], pay_date=dates["pay"],
+                             quote=flat[m.start(): t.end() + 160][:600], confidence=0.9))
+    return out
+
+
+# A Japanese parent attaches its listed subsidiaries' results to its own 6-K: "Hino Motors, Ltd. (7205) Financial Results
+# for the Fiscal Year Ending March 31, 2025 ... we will not pay a year-end dividend" inside Toyota's (7203) filing. Text
+# under another securities code's results header is not about the issuer.
+JP_RESULTS_HEADER = re.compile(r"\((\d{4})\)\s*\|?\s*(?:Consolidated\s+)?Financial Results", re.I)
+
+
+def foreign_sections(text: str, own_code: str | None) -> list[tuple[int, int]]:
+    """(start, end) spans of a flattened text that sit under another company's results header."""
+    if not own_code:
+        return []
+    heads = [(m.start(), m.group(1)) for m in JP_RESULTS_HEADER.finditer(text)]
+    spans = []
+    for (pos, code), nxt in zip(heads, [h[0] for h in heads[1:]] + [len(text)]):
+        if code != own_code:
+            spans.append((pos, nxt))
+    return spans
+
+
+def extract(text: str, market: str = "US", own_code: str | None = None) -> list[Statement]:
+    """`own_code`: the issuer's home-market securities code (Japan), so a subsidiary's attached results are skipped."""
     sents = split_sentences(text)
-    out: list[Statement] = extract_jp_tables(text) if market == "JP" else []
+    flat = " ".join(text.split())
+    foreign = foreign_sections(flat, own_code) if market == "JP" else []
+    if foreign:
+        def at(s: str) -> int:
+            return flat.find(" ".join(s.split())[:80])
+        sents = [s for s in sents if not any(a <= at(s) < b for a, b in foreign)]
+    out: list[Statement] = extract_jp_tables(text, foreign_sections(re.sub(r"\s+", " ", text), own_code)) if market == "JP" else []
     if market == "US":
         out += extract_dividend_tables(text)
+    if market == "FR":
+        out += extract_fy_timetables(text) + extract_final_timetable(text)
     seen = {(s.kind, s.amount, s.currency, s.pay_date, s.record_date, s.status) for s in out}
     for i, s in enumerate(sents):
         if not re.search(r"dividend|distribution", s, re.I) or len(s) > 1500:
+            continue
+        cut = sents[i - 1][-160:] if i and re.search(r"\w$", sents[i - 1]) else ""   # a fragment the line break cut off
+        if SUBSIDIARY_PAYER.search(s) or SUBSIDIARY_PAYER.search(cut) or any(PARENT_RECEIVES.search(x) for x in sents[i + 1: i + 3]):
             continue
         mixed = False
         if NOISE.search(s):
@@ -442,10 +562,13 @@ def extract(text: str, market: str = "US") -> list[Statement]:
                     out.append(Statement(kind=classify(KIND_RULES, s, "unknown"), status=status, amount=None,
                                          currency=None, unit=None, quote=s[:600], confidence=0.5))
             continue
-        # look ahead up to two sentences for dates, but stop at one that has its own amount
+        # look ahead up to three sentences for dates, but stop at one that has its own amount
         follow = []
-        for nxt in sents[i + 1: i + 3]:
-            if find_amounts(nxt) or len(nxt) > 600 or SPLIT_SENTENCE.search(nxt):
+        # (three, not two: KB puts a history sentence and a tax caveat between the amount and "The record date is ...")
+        for nxt in sents[i + 1: i + 4]:
+            # ... nor go past a buyback: "Share Repurchase Program | Effective February 7, 2024, the Board ... authorized the
+            # Company to repurchase" is not the pay date of Disney's dividend in the sentence before
+            if find_amounts(nxt) or len(nxt) > 600 or SPLIT_SENTENCE.search(nxt) or re.search(r"repurchase|buy-?back", nxt, re.I):
                 break
             follow.append(nxt)
         if mixed:   # dates: only the part of the following text about the common dividend

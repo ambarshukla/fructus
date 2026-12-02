@@ -208,3 +208,19 @@
 - Reading-level diff of old vs new rules over all 1,601 filings: 27 readings change, each checked by hand.
 - Rehearsed on a copy of production twice more after the last rule changes; a second `match` changes nothing.
 - Production sequence for this change: `migrate reextract match compare checks predict` (the script migrates first).
+
+## 2026-12-02 (night): whose dividend, and one payment or a year's total (D-033)
+
+- D-032 deployed to production first (box rebuilt, migration 006, data steps identical to the rehearsal).
+- Live walk of TotalEnergies' page: a false "suspended" (a Myanmar joint venture's payouts), a EUR 3.40 "proposed"
+  year total, and no July finals before 2026. The same questions found 11 KB and Shinhan subsidiary payouts read as
+  the groups' dividends, a Toyota "cancelled" year-end from Hino Motors' attached results, and two false Shinhan
+  cancellations (bond terms, a depositary's record date).
+- Extractor: subsidiary payers and attached subsidiary results skipped; explicit finals; "subject to approval" is a
+  proposal; TotalEnergies' fiscal-year and February final timetables parsed; "already been paid" is history; the date
+  lookahead goes three sentences and stops at a buyback.
+- Matcher: a year's total at an interim payer is logged, not matched; a final is never linked to an interim; undated
+  non-US declarations merge like proposals.
+- Reading-level diff over all 1,601 filings (85 readings), then six rehearsals on copies of production; the last
+  matches the one before it and a second `match` changes nothing.
+- Production sequence for this change: `reextract match compare checks predict` (no migration).
