@@ -64,6 +64,8 @@ def test_dropping_back_from_a_year_end_top_up_is_not_a_cut():
     assert adverse_events(c, _quarters([400, 400, 400, 865, 525, 525, 525, 525]), []) == []
     # HSBC from its first year in the data: the top-up comes back a year later, so 0.36 -> 0.10 was no cut
     assert adverse_events(c, _quarters([0.36, 0.10, 0.10, 0.10, 0.45, 0.10]), []) == []
+    # KB: the year-end that comes back is lower (1,450 after 2,190), but still a top-up over the 500 quarters
+    assert adverse_events(c, _quarters([2190, 500, 500, 500, 1450, 510, 510]), []) == []
     # a real cut is below the quarter before AND the same quarter a year before (Intel 0.365 -> 0.125)
     cut = adverse_events(c, _quarters([0.365, 0.365, 0.365, 0.365, 0.365, 0.125, 0.125]), [])
     assert len(cut) == 1 and cut[0][0] == "2023-06-30" and cut[0][1].startswith("cut:")
