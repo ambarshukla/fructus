@@ -200,3 +200,48 @@ def test_open_review_about_a_superseded_reading_is_retired(con, world):
     reread(con, sid, gone=True)             # it was a share cancellation after all
     run(con, iss)
     assert rows(con, "SELECT * FROM review_items WHERE superseded_at IS NULL") == []
+
+
+def xbrl(con, iss, start: str, end: str, value: float, filed: str) -> int:
+    """One quarter's CommonStockDividendsPerShareDeclared from XBRL, first filed on `filed`."""
+    fid = con.execute("""INSERT INTO xbrl_facts (issuer_id, concept, unit, period_start, period_end, value, form, filed, accession)
+                         VALUES (%s,'CommonStockDividendsPerShareDeclared','USD/shares',%s,%s,%s,'10-Q',%s,%s) RETURNING fact_id""",
+                      (iss["issuer_id"], start, end, value, filed, f"x-{start}")).fetchone()["fact_id"]
+    sid = con.execute("""INSERT INTO statements (issuer_id, method, fact_id, extractor, ordinal, known_at, dividend_type, status,
+                             amount, currency, unit, period_start, period_end, quote)
+                         VALUES (%s,'xbrl',%s,'xbrl@companyfacts',1,%s,'regular','declared',%s,'USD','per_share',%s,%s,'x')
+                         RETURNING statement_id""",
+                      (iss["issuer_id"], fid, filed + "T23:59:00Z", value, start, end)).fetchone()["statement_id"]
+    con.commit()
+    return sid
+
+
+def test_xbrl_only_quarters_stay_separate(con, world):
+    """GE: no declarations in the text, so each quarter is an XBRL-only event dated by the 10-Q that reported it,
+    which falls inside the NEXT quarter. That must not swallow the next quarter's fact."""
+    iss = world.issuer()
+    xbrl(con, iss, "2022-04-01", "2022-06-30", 0.08, "2022-07-26")
+    xbrl(con, iss, "2022-07-01", "2022-09-30", 0.08, "2022-10-25")
+    zero = xbrl(con, iss, "2022-10-01", "2022-12-31", 0.0, "2023-02-10")
+    run(con, iss)
+    assert len(rows(con, "SELECT * FROM v_events")) == 2
+    assert outcome(con, zero) == {"outcome": "ignored", "rule": "xbrl_zero"}
+
+
+def test_xbrl_left_alone_by_a_reread_moves_to_its_quarter(con, world):
+    """AAPL 2020: a phantom event (read from a 10-K) also held the quarter's XBRL total. When the fixed rules drop
+    the phantom reading, the XBRL total moves to the real dividend of that quarter and the phantom is withdrawn."""
+    iss = world.issuer()
+    world.statement(iss, "2020-10-29", amount=0.205, pay="2020-11-12", record="2020-11-09")
+    phantom = world.statement(iss, "2020-10-30", amount=0.205, pay="2020-08-28", record="2020-08-24")
+    run(con, iss)
+    x = xbrl(con, iss, "2020-09-27", "2020-12-26", 0.205, "2021-01-28")
+    run(con, iss)
+    reread(con, phantom, gone=True)
+    tally = run(con, iss)
+    assert tally["withdrawn"] == 1 and tally["xbrl_rehomed"] == 1
+    [e] = rows(con, "SELECT * FROM v_events")
+    assert str(e["pay_date"]) == "2020-11-12"
+    linked = rows(con, "SELECT event_id, change FROM event_versions WHERE statement_id=%s ORDER BY recorded_at", (x,))
+    assert [v["change"] for v in linked][-2:] == ["retracted", "xbrl_confirms"] and linked[-1]["event_id"] == e["event_id"]
+    assert run(con, iss) == {}     # repaired once; nothing to do on the next run

@@ -88,8 +88,16 @@ function card(c) {
   if (c.specials) b.push(`<span class="badge special">${c.specials} special</span>`);
   if (c.cancelled) b.push(`<span class="badge crit">✕ ${c.cancelled} cancelled</span>`);
   if (c.suspended) b.push(`<span class="badge crit">⏸ suspension</span>`);
-  if (c.issues) b.push(`<span class="badge warn">⚠ ${c.issues} checks</span>`);
-  const latest = c.latest ? `Latest: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind}${c.latest.pay_date ? ", paid " + c.latest.pay_date : ""}` : `<span class="muted">No regular dividend extracted</span>`;
+  if (c.issues) b.push(`<span class="badge warn">⚠ ${c.issues} open check${c.issues === 1 ? "" : "s"}</span>`);
+  // "paid" only once the pay date has passed: a declared dividend payable next month is "payable"
+  const today = new Date().toISOString().slice(0, 10);
+  const when = (d) => d ? (d < today ? ", paid " : ", payable ") + d : "";
+  // a last dividend more than ~15 months old with nothing after it: say so, plainly
+  const stale = c.latest && c.latest.pay_date && (new Date(today) - new Date(c.latest.pay_date)) / 864e5 > 460;
+  const latest = stale ? `Last dividend found: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind}${when(c.latest.pay_date)}; none since`
+    : c.latest ? `Latest: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind}${when(c.latest.pay_date)}`
+    : c.suspended ? `<span class="muted">No regular dividend since the suspension</span>`
+    : `<span class="muted">No regular dividend extracted</span>`;
   return `<a class="card co" href="/company/${c.ticker}"><span class="t">${c.ticker}</span><span class="n">${esc(c.name)}</span>
     <div class="lf">${esc(c.look_for)}</div><div style="font-size:12.5px;margin-bottom:6px">${latest}</div>
     <div class="badges">${b.join("")}</div></a>`;

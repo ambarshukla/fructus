@@ -373,7 +373,7 @@ def list_companies() -> list[dict]:
         latest = {}
         for r in rows(con, """SELECT ticker, amount, currency, kind, pay_date FROM v_events WHERE amount IS NOT NULL
                               AND dividend_type IN ('regular','variable') AND status IN ('paid','declared')
-                              ORDER BY COALESCE(pay_date, record_date)"""):
+                              ORDER BY COALESCE(pay_date, record_date, first_seen)"""):   # undated (XBRL-only) by when first seen
             latest[r["ticker"]] = r
     out = []
     for c in cos:
@@ -406,6 +406,8 @@ def company_detail(ticker: str, as_of: str | None = None) -> dict:
     with db() as con:
         c = _company(con, ticker)
         iid = c["issuer_id"]
+        # how far the scanned filings reach: "nothing since" is only a fact up to this date
+        c["last_filing"] = one(con, "SELECT MAX(filing_date)::text FROM filings WHERE issuer_id=%s", (iid,))
         evs = rows(con, "SELECT * FROM v_events WHERE issuer_id=%s ORDER BY COALESCE(ex_date, pay_date, record_date, first_seen)", (iid,))
         vers = rows(con, VERSIONS_SQL, (iid,))
         checks = rows(con, "SELECT * FROM v_checks WHERE issuer_id=%s", (iid,))

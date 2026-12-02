@@ -60,7 +60,7 @@ function decidedBadge(it) {
 function card(it) {
   const head = `<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div><span class="badge">${it.kind}</span> <a class="mono" href="/company/${it.ticker}"><b>${it.ticker}</b></a>
-        ${it.accession ? `· ${it.filing_date} · ${esc(it.form)} ${esc(it.title || "")} · <a href="/filing/${it.accession}"><b>view source</b></a>
+        ${it.accession ? `· ${it.filing_date} · ${esc(formLabel(it.form, it.title))} · <a href="/filing/${it.accession}"><b>view source</b></a>
         · <a href="${it.url}" target="_blank" rel="noopener">SEC ↗</a>` : ""}</div>
       <div>${it.decision && !redo.has(it.id) ? decidedBadge(it) : it.kind === "extraction" ?
         `<button data-id="${it.id}" data-d="accept_rule">Rules are right</button>

@@ -121,6 +121,7 @@ class Issuer:
         self.id, self.market, self.ticker = issuer["issuer_id"], issuer["market"], issuer["ticker"]
         self.override = issuer["match_window_days"]
         self.withdrawn = 0
+        self.rehoming = False   # True while repair_xbrl_links re-matches readings that already have a match_log row
         self.splits = rows(con, "SELECT effective_date, ratio FROM splits WHERE issuer_id=%s ORDER BY effective_date", (self.id,))
         self.events: dict[int, dict] = {}
         for e in rows(con, "SELECT * FROM events WHERE issuer_id=%s AND status NOT IN ('merged', 'withdrawn') ORDER BY event_id", (self.id,)):
@@ -181,8 +182,10 @@ class Issuer:
     # ---------------------------------------------------------------- writing
 
     def record(self, s: dict, outcome: str, rule: str, score: float | None = None, event_id: int | None = None, **detail):
-        self.con.execute("INSERT INTO match_log (statement_id, outcome, event_id, rule, score, detail, run_id) VALUES (%s,%s,%s,%s,%s,%s,%s)",
-                         (s["statement_id"], outcome, event_id, rule, score, json.dumps(detail, default=str), self.run_id))
+        # match_log is one row per statement, never rewritten: a reading moved by repair_xbrl_links keeps its first row
+        conflict = " ON CONFLICT (statement_id) DO NOTHING" if self.rehoming else ""
+        self.con.execute("INSERT INTO match_log (statement_id, outcome, event_id, rule, score, detail, run_id) VALUES (%s,%s,%s,%s,%s,%s,%s)"
+                         + conflict, (s["statement_id"], outcome, event_id, rule, score, json.dumps(detail, default=str), self.run_id))
 
     def create(self, s: dict, rule: str, linked_by: str = "auto") -> dict:
         status = {"company_forecast": "company_forecast", "proposed": "proposed", "cancelled": "cancelled"}.get(s["status"], "declared")
@@ -455,10 +458,19 @@ class Issuer:
         return "policy"
 
     def match_xbrl(self, s: dict) -> str:
-        """A quarter's declared total from XBRL: confirm the text events declared in that quarter, or fill the gap."""
+        """A quarter's declared total from XBRL: confirm the text events declared in that quarter, or fill the gap.
+
+        An event that only XBRL describes is dated by the filing that reported it, which lands in the NEXT
+        quarter; it is the same dividend only as a restatement of its own period. (Matching it by date
+        chained GE's quarters together: each XBRL-only event swallowed the next quarter's fact.)
+        A zero per-share fact says "nothing declared that quarter": it describes no dividend, so it links nowhere."""
+        if not s["amount"] or s["amount"] <= 0:
+            self.record(s, "ignored", "xbrl_zero")
+            return "ignored"
         hi = plus(s["period_end"], 5)
         inq = [e for e in self.events.values() if e["dividend_type"] != "special" and e["status"] != "cancelled"
-               and s["period_start"] <= e["first_known_at"][:10] <= hi]
+               and s["period_start"] <= e["first_known_at"][:10] <= hi
+               and (not xbrl_only(e) or (s["period_start"], s["period_end"]) in xbrl_periods(e))]
         if inq:
             total = sum(e["amount"] or 0 for e in inq)
             e = sorted(inq, key=lambda e: e["first_known_at"])[-1]
@@ -466,15 +478,65 @@ class Issuer:
             self.link(e, s, change, "xbrl_quarter", 1.0)
             self.record(s, "linked", "xbrl_quarter", 1.0, e["event_id"], quarter_total=total)
             return "linked"
-        if s["amount"] and s["amount"] > 0:
-            e = self.create(s, "new_xbrl_only")
-            self.record(s, "created", "new_xbrl_only", 1.0, e["event_id"])
-            return "created"
-        self.record(s, "ignored", "xbrl_zero")
-        return "ignored"
+        e = self.create(s, "new_xbrl_only")
+        self.record(s, "created", "new_xbrl_only", 1.0, e["event_id"])
+        return "created"
+
+    def repair_xbrl_links(self) -> int:
+        """Move XBRL readings that today's rules would not have linked where they are (decision D-027).
+
+        Three cases, all from links made before the rules in `match_xbrl` were tightened, or left behind
+        by a re-read:
+          - a zero per-share fact linked to a dividend (GE's "0.0 for Q1 2024" showed as a $0.00 row)
+          - an XBRL-only event holding another quarter's fact (GE's quarters chained together)
+          - an event born from filing text whose text readings were all superseded, so only the XBRL
+            total keeps it alive (AAPL's phantom 28 Aug 2020 dividend after the extractor fix)
+        Append-only: each move is a 'retracted' version on the old event (which is withdrawn if nothing
+        else is in force) and a new link through `match_xbrl`. The statement's match_log row keeps the
+        first decision; event_versions records the move (rule `xbrl_rehome`)."""
+        moved: list[dict] = []
+        for e in list(self.events.values()):
+            live = in_force(e["versions"])
+            xs = [v for v in live if v["method"] == "xbrl"]
+            if not xs:
+                continue
+            born_from_text = e["versions"][0]["method"] != "xbrl"
+            if born_from_text and len(xs) == len(live):
+                bad = xs
+            elif not born_from_text:
+                own = (e["versions"][0]["period_start"], e["versions"][0]["period_end"])
+                bad = [v for v in xs if not v["amount"] or (v["period_start"], v["period_end"]) != own]
+            else:
+                bad = [v for v in xs if not v["amount"]]
+            for v in bad:
+                self.link(e, v, "retracted", "xbrl_rehome", None)
+                moved.append(v)
+        self.rehoming = True
+        try:
+            for v in sorted(moved, key=lambda v: (v["known_at"], v["statement_id"])):
+                s = {k: v[k] for k in v if k not in ("event_id", "seq", "change", "linked_by")}
+                self.match_xbrl(s)
+        finally:
+            self.rehoming = False
+        return len(moved)
 
 
 # ============================================================================ the fold
+
+def in_force(versions: list[dict]) -> list[dict]:
+    """The versions that count: not retracted on this event, not superseded by a newer extractor (as in `fold`)."""
+    out = {v["statement_id"] for v in versions if v["change"] == "retracted" or v.get("superseded_at")}
+    return [v for v in versions if v["statement_id"] not in out and v["change"] != "restated_for_split"]
+
+
+def xbrl_only(e: dict) -> bool:
+    live = in_force(e["versions"])
+    return bool(live) and all(v["method"] == "xbrl" for v in live)
+
+
+def xbrl_periods(e: dict) -> set[tuple]:
+    return {(v["period_start"], v["period_end"]) for v in in_force(e["versions"]) if v["method"] == "xbrl"}
+
 
 def fold(versions: list[dict], market: str) -> dict | None:
     """An event's state from its versions, replayed in knowledge-time order. Only readings IN FORCE count:
@@ -607,6 +669,9 @@ def match_issuer(con, issuer: dict, run_id: int | None, log=print) -> dict:
         outcome = iss.match(s)
         tally[outcome] = tally.get(outcome, 0) + 1
     iss.sweep_superseded()
+    moved = iss.repair_xbrl_links()
+    if moved:
+        tally["xbrl_rehomed"] = moved
     if iss.withdrawn:
         tally["withdrawn"] = iss.withdrawn
     con.commit()

@@ -26,7 +26,7 @@ Promise.all([api("/api/markets"), api("/api/companies")]).then(([ms, cos]) => {
   const keys = Object.keys(ms);
   const row = (label, f) => `<tr><th style="position:static">${label}</th>${keys.map((k) => `<td>${f(ms[k], k)}</td>`).join("")}</tr>`;
   const flow = (arr) => `<div class="flow">${(arr || []).map((s) => `<span class="step">${esc(s)}</span>`).join('<span class="arr">→</span>')}</div>`;
-  const known = (v) => v === true ? `<span class="badge good">yes</span>` : v === false ? `<span class="badge crit">no: forecast only</span>` : `<span class="badge warn">${esc(v)}</span>`;
+  const known = (v) => v === true ? `<span class="badge good">yes</span>` : v === false ? `<span class="badge crit">no: forecast only</span>` : `<span class="badge warn" style="display:inline-block;white-space:normal;line-height:1.35">${esc(v)}</span>`;
   $("#cmp").innerHTML = `<thead><tr><th></th>${keys.map((k) => `<th>${esc(ms[k].name)}</th>`).join("")}</tr></thead><tbody>
     ${row("Who decides", (m) => esc(m.who_decides))}
     ${row("Frequency", (m) => esc(m.typical_frequency))}

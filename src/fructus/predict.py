@@ -40,6 +40,7 @@ from .settings import CODE_VERSION
 
 HORIZONS = 4
 MODELS = ("no_change", "seasonal_slot", "annual_raise", "payout_ratio", "guidance")
+ONE_OFF_RAISE = 0.20   # annual_raise: a bigger step is a reset, not repeated (see project_issuer)
 
 # --------------------------------------------------------------------------- small helpers
 
@@ -291,11 +292,17 @@ def project(c: dict, hist: list[dict], pending: list[dict], t: str, facts: list[
             r = raises[-1]
             g = hist[r]["adj"] / hist[r - 1]["adj"] - 1
             T = len(hist) - 1 + k
-            crossings = sum(1 for m in range(1, 9) if len(hist) - 1 < r + p * m <= T) if g < 0.5 else 0
+            # a step above ONE_OFF_RAISE is a reset (a merger, a new payout policy), not a habit: it is not repeated
+            # a year later. Devon's +33% in 2026 had every forecast jumping again to $0.427.
+            one_off = g > ONE_OFF_RAISE
+            crossings = 0 if one_off else sum(1 for m in range(1, 9) if len(hist) - 1 < r + p * m <= T)
             v = last["adj"] * (1 + g) ** crossings
             why = [f"Last raise: {fmt(hist[r - 1]['adj'], ccy)} → {fmt(hist[r]['adj'], ccy)} ({g:+.1%}), made public {hist[r]['first_seen']}."]
-            why.append(f"Its anniversary falls within this horizon, so the same raise is applied ({crossings}x)." if crossings
-                       else "No raise anniversary falls before this dividend, so the latest amount is kept.")
+            if one_off:
+                why.append(f"A step of more than {ONE_OFF_RAISE:.0%} is treated as a one-off reset, not a yearly habit, so the latest amount is kept.")
+            else:
+                why.append(f"Its anniversary falls within this horizon, so the same raise is applied ({crossings}x)." if crossings
+                           else "No raise anniversary falls before this dividend, so the latest amount is kept.")
             cands["annual_raise"] = (v, why, [src_of(hist[r]["src"], "last raise")])
         else:
             cands["annual_raise"] = (last["adj"], ["No raise in the known history, so the latest amount is kept."], [src_of(last["src"], "latest dividend")])
@@ -564,11 +571,14 @@ RISK_LEXICON = [  # (signal, weight, pattern); the sentence must mention a divid
 BOILERPLATE = re.compile(r"no assurance|cannot assure|can be no|may not (?:be able to )?(?:pay|declare)|risk factors|forward-looking|"
                          r"could (?:reduce|suspend)|may (?:reduce|suspend|change)|there can be|subject to the discretion", re.I)
 SHARE_CANCEL = re.compile(r"(share|stock)s?\b.{0,60}cancel|cancel\w*.{0,30}(shares|stock)|buy-?back|repurchase|treasury", re.I)
+# employee-award plumbing, not the shareholders' dividend: "... ending on the date that such RSU vests or is cancelled
+# ('Dividend Equivalents')" (a GE 10-Q, 2026) scored GE's risk as elevated
+NOT_SHAREHOLDER = re.compile(r"dividend equivalent|\bRSUs?\b|restricted stock|performance (?:share|stock) units?|stock options?", re.I)
 
 
 def lexicon_version() -> str:
     import hashlib
-    src = repr([(n, w, rx.pattern) for n, w, rx in RISK_LEXICON]) + BOILERPLATE.pattern + SHARE_CANCEL.pattern
+    src = repr([(n, w, rx.pattern) for n, w, rx in RISK_LEXICON]) + BOILERPLATE.pattern + SHARE_CANCEL.pattern + NOT_SHAREHOLDER.pattern
     return "risk@" + hashlib.sha256(src.encode()).hexdigest()[:10]
 
 
@@ -583,7 +593,7 @@ def build_signals(con, run_id: int | None = None, log=print) -> int:
         text, _ = sec.filing_text(f["cik"], f["accession"])
         found: dict[str, str] = {}
         for s in split_sentences(text):
-            if len(s) > 700 or "dividend" not in s.lower() or BOILERPLATE.search(s):
+            if len(s) > 700 or "dividend" not in s.lower() or BOILERPLATE.search(s) or NOT_SHAREHOLDER.search(s):
                 continue
             for sig, w, rx in RISK_LEXICON:
                 if sig in found or not rx.search(s):

@@ -190,7 +190,9 @@ function renderDetail(d) {
     <div style="text-align:right"><a href="/company/${c.ticker}"><b>Full analysis →</b></a><br>
       <span class="muted" style="font-size:12px">as-known-on replay, calendar, checks, forecasts</span></div></div>
     <div class="tiles">
-      <div class="tile"><div class="v">${latest ? money(latest.amount, latest.currency) : "—"}</div><div class="k">latest ${latest ? latest.kind : "dividend"}${latest?.pay_date ? " · " + fmtD(latest.pay_date) : ""}</div></div>
+      ${latest ? `<div class="tile"><div class="v">${money(latest.amount, latest.currency)}</div><div class="k">latest ${latest.kind}${latest.pay_date ? " · " + fmtD(latest.pay_date) : ""}</div></div>`
+        : `<div class="tile"><div class="v" style="font-size:15px">none found</div><div class="k">${evs.some((e) => e.status === "forecast")
+            ? "no declared dividend read from these filings yet, only the company's forecasts" : "no declared dividend in the filings scanned"}</div></div>`}
       ${idTile(c)}
       ${cancelled ? `<div class="tile"><div class="v" style="color:var(--critical)">${cancelled}</div><div class="k">cancelled ${cancelled === 1 ? "dividend" : "dividends"}</div></div>` : ""}
       ${issues.length ? `<a class="tile go" href="#checks" id="gochecks"><div class="v" style="color:var(--warning)">${issues.length}</div><div class="k">checks to look at ↓</div></a>`
@@ -317,12 +319,13 @@ function renderProjections(p, d) {
   let h = `<h2 style="margin-top:22px">Next dividends <span class="muted" style="font-weight:400;font-size:13px">· projected ${p.made_at ?? ""}</span></h2>`;
   const rows_ = upcoming(p), stale = p.projections.filter((x) => x.chosen).length - rows_.length;
   if (!rows_.length && stale) {
-    // the model projects forward from the latest dividend it has; if that is years old, its "next" dates are history
-    const last = d.events.filter((e) => ["paid", "declared"].includes(e.status) && e.kind !== "policy")
-      .map((e) => e.pay_date || e.record_date || e.first_seen).sort().pop();
-    h += `<div class="card muted">No current projection. The latest dividend found in this company's filings is from
-      <b>${fmtD(last) ?? "—"}</b>, so every date the model projects from it is already in the past. Either recent filings no longer
-      state the dividend in a form fructus reads, or the dividend has stopped.</div>`;
+    // the model projects forward from the latest dividend it has; if that is years old, its "next" dates are history.
+    // Say only what the data shows: the last dividend found, and that nothing was found after it.
+    const last = d.events.filter((e) => ["paid", "declared"].includes(e.status) && e.kind !== "policy" && e.amount != null)
+      .sort((a, b) => (a.pay_date || a.record_date || a.first_seen).localeCompare(b.pay_date || b.record_date || b.first_seen)).pop();
+    const when = last ? (last.pay_date ? "paid " + fmtD(last.pay_date) : "declared " + fmtD(last.first_seen)) : "";
+    h += `<div class="card muted">No projection. Last dividend found: ${last ? `<b>${money(last.amount, last.currency)}</b> ${esc(last.kind)}, ${when}` : "—"}.
+      No dividend found after it in the filings scanned${c.last_filing ? ` (through ${fmtD(c.last_filing)})` : ""}.</div>`;
   } else if (!rows_.length) {
     h += `<div class="card muted">No projection: the extracted history doesn't include a full recent year of dividends, so the cadence can't be read from the data. (Counted as reduced coverage on the <a href="/forecasts">scoreboard</a>.)</div>`;
   } else {
