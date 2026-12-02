@@ -231,3 +231,56 @@ def test_more_misreads_from_the_rehearsal():
         assert [x for x in extract(text, market) if x.status in ("cancelled", "suspended")] == [], text
     s = one("The dividend is payable on March 1, 2025 to shareholders of record on February 1, 2025, of $0.50 per share.")
     assert s.record_date == "2025-02-01"
+
+
+def test_breaks_from_the_external_reconciliation():
+    """Real sentences behind mismatches found against an external dividend history (2 Dec)."""
+    # Alphabet: the old figure in "an increase from the previous quarterly dividend of $0.21"
+    s = one("On April 27, 2026, Alphabet's Board of Directors declared a quarterly cash dividend of $0.22 per share, representing a "
+            "5% increase from the previous quarterly dividend of $0.21 per share. The dividend is payable on June 15, 2026 to "
+            "stockholders of record as of June 8, 2026.")
+    assert (s.amount, s.record_date, s.pay_date) == (0.22, "2026-06-08", "2026-06-15")
+    # Alphabet: preferred and common declared in one sentence; the common dates come from the common clause
+    out = [x for x in extract(
+        "In October 2026, the company's Board of Directors declared a quarterly cash dividend of $15.63 per share on each of our "
+        "Series A and Series B mandatory convertible preferred stock (equivalent to approximately $0.78 per share on each of our "
+        "Series A and Series B Depositary Shares) and a quarterly cash dividend of $0.22 per share on our Class A, Class B, and "
+        "Class C stock. The mandatory convertible preferred stock dividend is payable on November 15, 2026 to stockholders of "
+        "record as of November 1, 2026, and the common stock dividend is payable on December 14, 2026 to stockholders of record "
+        "as of December 7, 2026.") if x.status != "mention"]
+    assert [(x.amount, x.record_date, x.pay_date) for x in out] == [(0.22, "2026-12-07", "2026-12-14")]
+    # ... while a preferred-only declaration stays out
+    assert extract("The Board declared a quarterly cash dividend of $15.63 per share on each of our Series A mandatory convertible "
+                   "preferred stock, payable on November 15, 2026 to stockholders of record as of November 1, 2026.") == []
+    # Disney: one declaration, two instalments, each with its own dates; the $2.00 total is not a dividend
+    out = extract("Our Board of Directors has declared a dividend of $2.00 per share, payable in two installments of $1.00 per "
+                  "share on January 22, 2027 (record date December 16, 2026) and on July 13, 2027 (record date June 11, 2027).")
+    assert [(x.amount, x.record_date, x.pay_date) for x in out] == [(1.0, "2026-12-16", "2027-01-22"), (1.0, "2027-06-11", "2027-07-13")]
+    # Sanofi: an approval of a proposal is an approval; the cash dividend beside an in-kind one is not "special"
+    s = one("On April 30, 2025, at the annual general meeting, shareholders approved the proposed dividend of €3.92 per share.", "FR")
+    assert s.status == "approved"
+    s = one("In addition to the previously proposed € 3.33 cash dividend per Sanofi share, this additional extraordinary "
+            "dividend, exclusively in kind, is subject to shareholder approval.", "FR")
+    assert s.kind != "special"
+
+
+def test_spaced_ordinal_dates():
+    """TotalEnergies 6-K: "it will be paid in cash on October 1 st , 2024"; unread, the interim had no pay date and was
+    folded into the next one of the same amount."""
+    assert find_dates("paid in cash on October 1 st , 2024") and find_dates("paid in cash on October 1 st , 2024")[0][1] == "2024-10-01"
+    out = extract("The Board of Directors set the first interim dividend for the fiscal year 2024 at € 0.79 per share. The "
+                  "ex-dividend date of this interim dividend will be September 25, 2024 and it will be paid in cash on October 1 st , 2024.", "FR")
+    assert [(x.ex_date, x.pay_date) for x in out] == [("2024-09-25", "2024-10-01")]
+    assert find_dates("March 31, 2025")[0][1] == "2025-03-31" and find_dates("May 1st, 2025")[0][1] == "2025-05-01"
+
+
+def test_dividend_table_in_a_periodic_report():
+    """META's 10-K tabulates each dividend (its declarations are press releases, not filed)."""
+    text = ("Dividend\nThe following table summarizes our dividends activities (in millions, except per share amounts):\n"
+            "Record Date | Payment Date | Dividend Per Share | Class A | Class B | Total |\n2025 |\n"
+            "March 14, 2025 | March 26, 2025 | $ | 0.525 | $ | 1,145 | $ | 180 | $ | 1,325 |\n"
+            "December 15, 2025 | December 23, 2025 | $ | 0.525 | $ | 1,148 | $ | 180 | $ | 1,328 |\n")
+    out = extract(text)
+    assert [(x.amount, x.record_date, x.pay_date) for x in out] == [(0.525, "2025-03-14", "2025-03-26"), (0.525, "2025-12-15", "2025-12-23")]
+    # a table of two dates and an amount without that header is not read
+    assert extract("Issue Date | Maturity Date | Coupon |\nMarch 14, 2025 | March 26, 2035 | $ | 4.250 |\n") == []

@@ -256,3 +256,60 @@ def test_xbrl_quarter_total_is_placed_by_its_quarter(con, world):
     run(con, iss)
     got = {str(e["quarter_end"]): str(e["first_seen"]) for e in rows(con, "SELECT * FROM v_events ORDER BY id")}
     assert got == {"2025-03-31": "2026-04-27", "None": "2026-03-27"}
+
+
+def test_approval_reported_after_payment_links_to_the_paid_dividend(con, world):
+    """Sanofi: 6-Ks filed months after the May payment say "shareholders approved ... EUR 3.92": not a new dividend."""
+    iss = world.issuer(market="FR")
+    world.statement(iss, "2025-05-05", amount=3.92, pay="2025-05-14", currency="EUR", kind="unknown")
+    later = world.statement(iss, "2025-07-31", amount=3.92, status="approved", currency="EUR", kind="unknown")
+    run(con, iss)
+    assert len(rows(con, "SELECT * FROM v_events")) == 1
+    assert outcome(con, later) == {"outcome": "linked", "rule": "approval_after_payment"}
+    # a proposal of the same amount for NEXT year is not pulled back onto last year's payment
+    nxt = world.statement(iss, "2026-02-01", amount=3.92, status="proposed", currency="EUR", kind="unknown")
+    run(con, iss)
+    assert outcome(con, nxt)["rule"] != "approval_after_payment"
+
+
+def test_q4_is_derived_from_the_annual_figure(con, world):
+    """3M/GE/AT&T tag three quarters a year; the fourth exists only inside the annual total (found against an external
+    dividend history: every Q4 was missing). Q4 = annual minus the three quarters, knowable from the 10-K."""
+    from fructus.xbrl import xbrl_statements
+    iss = world.issuer()
+    for start, end, value, filed in [("2025-01-01", "2025-03-31", 0.73, "2025-04-22"), ("2025-04-01", "2025-06-30", 0.73, "2025-07-22"),
+                                     ("2025-07-01", "2025-09-30", 0.73, "2025-10-21"), ("2025-01-01", "2025-12-31", 2.92, "2026-02-05")]:
+        con.execute("""INSERT INTO xbrl_facts (issuer_id, concept, unit, period_start, period_end, value, form, filed, accession)
+                       VALUES (%s,'CommonStockDividendsPerShareDeclared','USD/shares',%s,%s,%s,'10-Q',%s,%s)""",
+                    (iss["issuer_id"], start, end, value, filed, f"a-{end}"))
+    assert xbrl_statements(con, iss["issuer_id"], {"windows": [["2020-01-01", "2099-12-31"]]}, None) == 4
+    assert xbrl_statements(con, iss["issuer_id"], {"windows": [["2020-01-01", "2099-12-31"]]}, None) == 0   # adds once
+    con.commit()
+    run(con, iss)
+    q = rows(con, "SELECT amount, quarter_end, first_seen FROM v_events ORDER BY quarter_end")
+    assert [(e["amount"], str(e["quarter_end"])) for e in q][-1] == (0.73, "2025-12-31")
+    assert str(q[-1]["first_seen"]) == "2026-02-05"
+
+
+def test_duplicates_left_by_carried_readings_are_merged(con, world):
+    """An identical re-read is carried to the event its earlier reading was on, so a duplicate made before a rule was
+    fixed survives the fix. Two dated events for the same dividend are merged (append-only, id kept as merged)."""
+    iss = world.issuer()
+    a = world.statement(iss, "2026-10-28", amount=0.22, pay="2026-12-14", record="2026-12-07")
+    run(con, iss)
+    # simulate the old wrong state: a second event for the same dividend, as a carried reading would leave it
+    b = world.statement(iss, "2026-10-29", amount=0.22, pay="2026-12-14", record="2026-12-07")
+    con.execute("INSERT INTO match_log (statement_id, outcome, rule) VALUES (%s, 'created', 'test')", (b,))
+    eid = con.execute("""INSERT INTO events (issuer_id, dividend_type, status, amount, currency, unit, record_date, pay_date,
+                         first_known_at, last_known_at, n_versions) VALUES (%s,'regular','declared',0.22,'USD','per_share',
+                         '2026-12-07','2026-12-14','2026-10-29T16:00Z','2026-10-29T16:00Z',1) RETURNING event_id""",
+                      (iss["issuer_id"],)).fetchone()["event_id"]
+    con.execute("""INSERT INTO event_versions (event_id, seq, statement_id, known_at, change, match_rule, linked_by)
+                   VALUES (%s,1,%s,'2026-10-29T16:00Z','new','test','auto')""", (eid, b))
+    con.commit()
+    assert run(con, iss)["merged"] == 1
+    assert len(rows(con, "SELECT * FROM v_events")) == 1
+    merged = rows(con, "SELECT status, merged_into FROM events WHERE status='merged'")
+    assert len(merged) == 1 and merged[0]["merged_into"] is not None
+    assert run(con, iss) == {}
+    assert a

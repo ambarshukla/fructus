@@ -163,3 +163,14 @@
   of the risk lexicon; scope stated where a scan window closed; non-US "unknown"-type dividends count as latest.
   Rehearsed on the production copy: AT&T now 4 dividends a year = 4 XBRL quarters (2022-25), no duplicates, risk
   low; risk backtest false positives 79 -> 73.
+
+## 2026-12-02 (night): breaks from an external reconciliation (D-029)
+
+- A private one-off comparison with an external dividend history, every mismatch classified by root cause.
+- Fixed (ours): Alphabet's previous-dividend figure and its preferred+common sentences (a D-027 regression), Disney's
+  two-instalment declarations, "October 1 st , 2024" dates (TotalEnergies, Shinhan), approvals filed after payment
+  (Sanofi), a cash dividend typed special beside an in-kind one, META's 10-Q/10-K dividend tables, derived Q4 from
+  annual XBRL (`xbrl-derive`), and duplicates merged append-only (`merge_duplicates`).
+- Not ours (missing source): press-release issuers' dates, Intel 2022, Boeing 2019, Devon's fixed/variable split,
+  German AGM results.
+- Production sequence for this change: `reextract xbrl-derive match compare checks predict`.

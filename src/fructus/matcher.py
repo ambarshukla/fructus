@@ -398,6 +398,13 @@ class Issuer:
         same = [e for e in cands if same_amount(e["amount"], s["amount"])]
         if same:
             return self.settle(s, same[0], "undated_to_next_dated", 0.8)
+        if s["status"] == "approved":
+            # an approval reported AFTER the payment ("shareholders received a dividend of EUR 3.92 per share", in Sanofi's
+            # 6-Ks months later) is about the dividend just paid, not a new one: link it there (it had made undated duplicates)
+            back = [e for e in self.events.values() if e["currency"] == s["currency"] and anchor(e) and self.compatible(e, s)
+                    and 0 <= days(fd, anchor(e)) <= 150 and same_amount(e["amount"], s["amount"])]
+            if back:
+                return self.settle(s, sorted(back, key=anchor)[-1], "approval_after_payment", 0.8)
         if s["status"] == "company_forecast" and cands:
             return self.settle(s, cands[0], "forecast_to_next_dated", 0.75)
         if s["status"] == "approved" and cands:
@@ -467,10 +474,7 @@ class Issuer:
         if not s["amount"] or s["amount"] <= 0:
             self.record(s, "ignored", "xbrl_zero")
             return "ignored"
-        hi = plus(s["period_end"], 5)
-        inq = [e for e in self.events.values() if e["dividend_type"] != "special" and e["status"] != "cancelled"
-               and s["period_start"] <= e["first_known_at"][:10] <= hi
-               and (not xbrl_only(e) or (s["period_start"], s["period_end"]) in xbrl_periods(e))]
+        inq = self.quarter_events(s)
         if inq:
             total = sum(e["amount"] or 0 for e in inq)
             e = sorted(inq, key=lambda e: e["first_known_at"])[-1]
@@ -481,6 +485,71 @@ class Issuer:
         e = self.create(s, "new_xbrl_only")
         self.record(s, "created", "new_xbrl_only", 1.0, e["event_id"])
         return "created"
+
+    def quarter_events(self, s: dict) -> list[dict]:
+        """The events an XBRL quarter total describes: those declared (first known) inside the quarter, or, for an event
+        known only after the quarter ended (a row of a 10-Q's dividend table: META), one whose record date is inside it.
+        An XBRL-only event belongs only to its own period."""
+        hi = plus(s["period_end"], 5)
+        out = []
+        for e in self.events.values():
+            if e["dividend_type"] == "special" or e["status"] == "cancelled":
+                continue
+            if xbrl_only(e):
+                if (s["period_start"], s["period_end"]) in xbrl_periods(e):
+                    out.append(e)
+                continue
+            known = e["first_known_at"][:10]
+            if s["period_start"] <= known <= hi or (known > hi and e["record_date"] and s["period_start"] <= e["record_date"] <= s["period_end"]):
+                out.append(e)
+        return out
+
+    def merge_duplicates(self) -> int:
+        """Merge an event into the one that already describes the same dividend (decision D-029). Duplicates outlive a
+        fixed rule because an identical re-read is carried to the event its earlier reading was on (`carry`): Alphabet's
+        Dec 2026 dividend existed twice; Sanofi's paid dividends had undated twins made of later approvals.
+          - two dated events of the same class, currency and amount with the same pay date or record date
+          - an undated event made only of proposals/approvals that today's matching would place on a dated event
+        Append-only: the loser's readings are retracted and linked to the survivor, and the loser is marked `merged`
+        with `merged_into`, so its id stays resolvable."""
+        n = 0
+        for e in sorted(self.events.values(), key=lambda e: e["event_id"]):
+            if e["event_id"] not in self.events or xbrl_only(e):
+                continue
+            live = in_force(e["versions"])
+            ek = e | {"kind": e["slot"] or e["dividend_type"]}   # compatible() compares against a statement's kind
+            target = None
+            if anchor(e):
+                twins = [o for o in self.events.values() if o is not e and not xbrl_only(o) and self.compatible(o, ek)
+                         and o["currency"] == e["currency"] and same_amount(o["amount"], e["amount"])
+                         and ((e["pay_date"] and o["pay_date"] == e["pay_date"]) or (e["record_date"] and o["record_date"] == e["record_date"]))]
+                if twins:
+                    # the survivor: more readings in force, then the older id
+                    best = max([e, *twins], key=lambda x: (len(in_force(x["versions"])), -x["event_id"]))
+                    if best is not e:
+                        target = best
+            elif live and all(v["method"] != "xbrl" and v["status"] in ("proposed", "approved") for v in live):
+                fd = min(v["kdate"] for v in live)
+                cands = [o for o in self.events.values() if o is not e and anchor(o) and o["currency"] == e["currency"]
+                         and self.compatible(o, ek) and same_amount(o["amount"], e["amount"])]
+                fwd = sorted((o for o in cands if fd <= anchor(o) <= plus(fd, 270)), key=anchor)
+                back = sorted((o for o in cands if any(v["status"] == "approved" for v in live) and 0 <= days(fd, anchor(o)) <= 150), key=anchor)
+                target = fwd[0] if fwd else back[-1] if back else None
+            if target is None:
+                continue
+            for v in live:
+                self.link(e, v, "retracted", "merge_duplicate", None)
+            if e["event_id"] not in self.events:
+                self.withdrawn -= 1   # emptied by the retractions: counted as merged, not withdrawn
+            for v in live:
+                s = {k: v[k] for k in v if k not in ("event_id", "seq", "change", "linked_by")}
+                change, amt = self.change_for(target, s)
+                self.link(target, s, change, "merged_duplicate", 0.9, amount_changed=amt)
+            self.con.execute("UPDATE events SET status='merged', merged_into=%s, updated_at=now() WHERE event_id=%s",
+                             (target["event_id"], e["event_id"]))
+            self.events.pop(e["event_id"], None)
+            n += 1
+        return n
 
     def repair_xbrl_links(self) -> int:
         """Move XBRL readings that today's rules would not have linked where they are (decision D-027).
@@ -506,6 +575,9 @@ class Issuer:
             elif not born_from_text:
                 own = (e["versions"][0]["period_start"], e["versions"][0]["period_end"])
                 bad = [v for v in xs if not v["amount"] or (v["period_start"], v["period_end"]) != own]
+                # the quarter's dividend is now known from text (e.g. a 10-Q dividend table): the total belongs there
+                if not bad and len(xs) == len(live) and any(not xbrl_only(o) for o in self.quarter_events(xs[0]) if o is not e):
+                    bad = xs
             else:
                 bad = [v for v in xs if not v["amount"]]
             for v in bad:
@@ -670,6 +742,9 @@ def match_issuer(con, issuer: dict, run_id: int | None, log=print) -> dict:
         tally[outcome] = tally.get(outcome, 0) + 1
     iss.sweep_superseded()
     moved = iss.repair_xbrl_links()
+    merged = iss.merge_duplicates()
+    if merged:
+        tally["merged"] = merged
     if moved:
         tally["xbrl_rehomed"] = moved
     if iss.withdrawn:

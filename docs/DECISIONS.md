@@ -345,3 +345,46 @@ external dividend history.
   site, not missing", instead of "none since". Elsewhere "none since" became "none found since".
 - **Overview "latest":** dividends of type `unknown` (most non-US readings) now count, shown as "dividend"
   (Sanofi showed its 2025 €3.92 with "none since" while its 2026 €4.12 was on record).
+
+## D-029 Breaks found against an external dividend history, fixed at the source
+A one-off private reconciliation against an external vendor's dividend history (kept off the site: vendor data is
+not ours to republish) classified every mismatch by root cause: our extraction, our matching, a missing source,
+scope, or vendor noise. Those that are ours are fixed here, each with tests on what a rule must still accept as well
+as what it rejects.
+- **The previous dividend is not the dividend:** "a 5% increase from the previous quarterly dividend of $0.21"
+  (Alphabet, Apr 2026) gave $0.21 for a $0.22 payment.
+- **Preferred and common declared in one sentence** (Alphabet's 2026 8-Ks, after it issued mandatory convertible
+  preferred): D-027's preferred filter dropped the whole sentence, losing the common dividend and its dates. Such a
+  sentence is now read for the amount that belongs to the common subject ("Class A, Class B, and Class C stock"
+  counts as common), with dates from the clause about the common dividend in the next sentence. Only sentences
+  whose noise is purely preferred-stock wording are rescued (a spin-off "dividend of SpinCo Common Stock" stays out).
+- **Instalments:** "a dividend of $2.00 per share, payable in two installments of $1.00 per share on January 22,
+  2027 (record date December 16, 2026) and on July 13, 2027 (record date June 11, 2027)" (Disney) is two dividends
+  with their own dates; the total is not one.
+- **Spaced ordinal dates:** "paid in cash on October 1 st , 2024" (TotalEnergies 6-Ks) was not a date, so the
+  interim had only an ex-date and was folded into the next one of the same amount.
+- **Approvals:** "shareholders approved the proposed dividend" is an approval; an approval reported after the
+  payment links to the dividend just paid (rule `approval_after_payment`, approvals only, within 150 days) instead
+  of creating an undated duplicate (Sanofi). A cash dividend beside a dividend "in kind" takes its kind from its
+  own clause (Sanofi's 2022 €3.33 was typed special because of the EUROAPI in-kind distribution).
+- **Dividend tables in periodic reports:** "Record Date | Payment Date | Dividend Per Share" tables (META's 10-Q and
+  10-K) are read row by row, only under a header that names both date columns. An XBRL quarter total also matches
+  an event known only after the quarter ended whose record date is inside the quarter, and the repair moves an
+  XBRL-only quarter onto such an event.
+- **Derived Q4** (`xbrl-derive` step, extractor `xbrl-q4@derived`): issuers tag three quarters a year; the fourth is
+  the annual figure minus the three, knowable from the 10-K. The statement quotes the arithmetic.
+- **Not ours to fix (missing source):** dated declarations for press-release issuers (GE, AT&T, 3M, Walgreens),
+  Intel 2022, Boeing 2019, Devon's fixed/variable split ("in a separate release", not filed), and German AGM
+  results (SAP, Deutsche Bank file no 6-K for them).
+- **Duplicates that outlive a fixed rule are merged** (`merge_duplicates`, every match run): an identical re-read is
+  carried to the event its earlier reading was on, so a duplicate made by an old rule survives the fix (Alphabet's
+  Dec 2026 dividend existed twice; Sanofi's paid dividends had undated twins made of later approvals). Two dated
+  events with the same amount and pay or record date, or an undated proposal/approval that today's matching would
+  place on a dated event, are merged: readings retracted and relinked, the loser marked `merged` with
+  `merged_into` (the schema's merge, until now only for reviewers).
+- **Rehearsed on the production copy** (`reextract xbrl-derive match compare checks predict`): 4 merges, 3 XBRL
+  readings moved, 18 events created (Alphabet, Disney instalments, META table rows, TotalEnergies and Shinhan
+  interims). Against the external history: Alphabet 8 → 10 of 11 matched, Disney 4 → 6, META 8 → 10, 3M 14 → 15,
+  GE 31 → 32, TotalEnergies 14 → 17, Shinhan 8 → 13, Sanofi 4 → 5 with its 3 duplicates gone. The backtest's
+  median error moved 0.81% → 0.94% because 37 more forecasts are now scored in the hardest markets (Shinhan 30 → 54,
+  TotalEnergies 27 → 38); no US company's score changed.
