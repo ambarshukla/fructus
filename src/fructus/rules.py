@@ -25,7 +25,8 @@ MONTHS["sept"] = 9
 
 _MON = r"(Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?"
 DATE_PATTERNS = [
-    re.compile(_MON + r"\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})", re.I),     # March 31, 2025
+    # March 31, 2025 / "October 1 st , 2024" (TotalEnergies' 6-Ks space the suffix and the comma)
+    re.compile(_MON + r"\s+(\d{1,2})(?:\s?(?:st|nd|rd|th)\b)?\s?,?\s+(\d{4})", re.I),
     re.compile(r"(\d{1,2})(?:st|nd|rd|th)?\s+" + _MON + r",?\s+(\d{4})", re.I),  # 31 March 2025
     re.compile(r"(\d{4})[-./](\d{1,2})[-./](\d{1,2})"),                       # 2025-03-31 / 2025.03.31
 ]
@@ -54,6 +55,8 @@ STATUS_RULES = [  # first match wins, most specific first
     ("suspended", re.compile(r"suspen(?:d|sion)\w*.{0,60}dividend|dividend.{0,60}suspen(?:d|sion)", re.I)),
     ("forecast", re.compile(r"\b(forecast|outlook|expects? to (?:pay|declare)|expects? that .{0,80}dividend.{0,60}will be|"
                             r"guidance|plans? to pay|intends? to pay|projected)", re.I)),
+    # "shareholders approved the proposed dividend of EUR 3.92" (Sanofi) is the approval, not a proposal
+    ("approved", re.compile(r"\bapproved\s+(?:the\s+)?(?:proposed|recommended)\b", re.I)),
     ("proposed", re.compile(r"\b(propos|recommend)", re.I)),
     ("approved", re.compile(r"\bapprov", re.I)),
     ("declared", re.compile(r"\b(declar|announc|authori[sz]|resolv|determin|set the|board .{0,40} (?:raise|increase)|will pay|to be paid|payable)", re.I)),
@@ -97,7 +100,17 @@ NOT_DIVIDEND_ACTION = re.compile(r"\b(?:treasury\s+)?(?:shares?|stocks?|buy-?bac
 # preferred stock named in the sentence before it (Boeing's mandatory convertible preferred). Unless the
 # sentence itself says common / ordinary shares, a preferred-stock subject just before it wins.
 PREFERRED_SUBJECT = re.compile(r"prefer(?:ence|red)\s+(?:share|stock)", re.I)
-COMMON_SUBJECT = re.compile(r"\b(common|ordinary)\s+(?:share|stock)", re.I)
+COMMON_SUBJECT = re.compile(r"\b(common|ordinary)\s+(?:share|stock)|\bClass [A-C](?:,? (?:and )?Class [A-C])*,?\s+(?:common\s+)?(?:stock|shares)", re.I)
+# Alphabet 2026: "a quarterly cash dividend of $15.63 per share on each of our Series A and Series B mandatory convertible
+# preferred stock (... Depositary Shares) and a quarterly cash dividend of $0.22 per share on our Class A, Class B, and Class C
+# stock". Such a sentence is read for its common amount only, and the dates are taken from the part of the next sentence
+# about the common dividend ("... and the common stock dividend is payable on December 14, 2026 ...").
+PREFERRED_TERMS = re.compile(r"prefer(?:ence|red)|\bSeries [A-Z]\b|depositary", re.I)
+COMMON_DIVIDEND_CLAUSE = re.compile(r"(?:the\s+)?(?:common|ordinary)\s+(?:stock\s+|share\s+)?dividend|dividend on (?:our )?(?:common|Class)", re.I)
+# a declaration paid in instalments: "a dividend of $2.00 per share, payable in two installments of $1.00 per share on
+# January 22, 2027 (record date December 16, 2026) and on July 13, 2027 (record date June 11, 2027)" (Disney)
+INSTALMENTS = re.compile(r"in (?:two|three|four|\d) install?ments of\s+(?:US\s?)?\$\s?(\d+(?:\.\d+)?) per share", re.I)
+INSTALMENT_DATES = re.compile(_MON + r"\s+(\d{1,2}),?\s+(\d{4})\s*\(record date\s+" + _MON + r"\s+(\d{1,2}),?\s+(\d{4})\)", re.I)
 # Sentences about a share split or a spin-off distribution carry dates that are not a cash dividend's:
 # "effected a four-for-one stock split to shareholders of record as of August 24, 2020". The date
 # look-ahead stops at them (AAPL's 2020 10-K turned a raise into a phantom 28 Aug 2020 dividend).
@@ -228,6 +241,10 @@ def find_amounts(s: str) -> list[tuple[int, float, str, str]]:
             if re.match(r"\s*per\s+(?:\w+\s+){0,3}?share\s+to\s+(?:US\s?)?[\$£€¥₩]\s?\d", after, re.I):
                 continue  # "from $0.01 per share to $0.25 per share" (NVDA 2026): the same, with "per share" twice
             before = s[max(0, m.start() - 45): m.start()]
+            if re.search(r"\b(?:previous|prior|former)\b[\w ]{0,30}?(?:of\s+)?(?:US\s?)?$", before, re.I):
+                continue  # "a 5% increase from the previous quarterly dividend of $0.21" (Alphabet 2026): the old figure
+            if re.match(r"\s*per share,?\s+payable in (?:two|three|four|\d) install?ments", after, re.I):
+                continue  # the total of a dividend paid in instalments; each instalment is read on its own
             if re.search(r"par value\W*(?:of\s+)?$", before, re.I):
                 continue  # "common stock, par value $0.01 per share" (3M's Solventum spin-off read as a $0.01 dividend)
             if re.search(r"(?:\bannual(?:i[sz]ed)? dividend (?:level|rate)|\bexpect\w*[\w -]{0,20}annual dividend)(?: of)?\s*(?:US\s?)?$",
@@ -296,19 +313,70 @@ def extract_jp_tables(text: str) -> list[Statement]:
     return out
 
 
+_TD = r"((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4})"
+TABLE_HEADER = re.compile(r"^[^\n]*\b(record date|payment date)\b[^\n]*\|[^\n]*\b(record date|payment date)\b[^\n]*dividend[^\n]*$", re.I | re.M)
+TABLE_ROW = re.compile(r"^\s*" + _TD + r"\s*\|\s*" + _TD + r"\s*\|\s*\$?\s*\|?\s*(\d+\.\d+)\s*\|", re.M)
+
+
+def extract_dividend_tables(text: str) -> list[Statement]:
+    """Periodic reports that tabulate each dividend: "Record Date | Payment Date | Dividend Per Share | ..." then rows
+    "March 14, 2025 | March 26, 2025 | $ | 0.525 | ..." (META's 10-Q and 10-K; its declarations themselves are press
+    releases, not filed). Only under a header that names both date columns, in the header's order."""
+    out = []
+    for h in TABLE_HEADER.finditer(text):
+        first_is_record = h.group(1).lower() == "record date"
+        block = text[h.end(): h.end() + 3000]
+        for m in TABLE_ROW.finditer(block):
+            if block[:m.start()].count("\n") > 3 * len(out) + 12:
+                break   # past the table
+            a, b = find_dates(m.group(1)), find_dates(m.group(2))
+            if not (a and b):
+                continue
+            rec, pay = (a[0][1], b[0][1]) if first_is_record else (b[0][1], a[0][1])
+            out.append(Statement(kind="regular", status="declared", amount=float(m.group(3)), currency="USD", unit="per_share",
+                                 record_date=rec, pay_date=pay, quote=" ".join(m.group(0).split())[:300], confidence=0.9))
+    return out
+
+
 def extract(text: str, market: str = "US") -> list[Statement]:
     sents = split_sentences(text)
     out: list[Statement] = extract_jp_tables(text) if market == "JP" else []
+    if market == "US":
+        out += extract_dividend_tables(text)
     seen = {(s.kind, s.amount, s.currency, s.pay_date, s.record_date, s.status) for s in out}
     for i, s in enumerate(sents):
         if not re.search(r"dividend|distribution", s, re.I) or len(s) > 1500:
             continue
+        mixed = False
         if NOISE.search(s):
+            cm = COMMON_SUBJECT.search(s)
+            # rescued only when every noise match is about preferred stock (not a spin-off paid in shares, a fee, a note...)
+            preferred_only = all(PREFERRED_TERMS.search(n.group(0)) for n in NOISE.finditer(s))
+            if not (preferred_only and cm and re.search(r"dividend", s[max(0, cm.start() - 160): cm.start()], re.I)):
+                continue
+            mixed = True   # preferred and common declared together: keep the common part only
+        inst = INSTALMENTS.search(s)
+        if inst and not mixed:
+            status = classify(STATUS_RULES, s, "declared")
+            for m in INSTALMENT_DATES.finditer(s, inst.end()):
+                ds = find_dates(m.group(0))
+                if len(ds) < 2:
+                    continue
+                st = Statement(kind="regular" if market == "US" else "unknown", status=status if status != "mention" else "declared",
+                               amount=float(inst.group(1)), currency="USD", unit="per_share", pay_date=ds[0][1],
+                               record_date=ds[1][1], quote=s[:600], confidence=0.9)
+                key = (st.kind, st.amount, st.currency, st.pay_date, st.record_date, st.status)
+                if key not in seen:
+                    seen.add(key)
+                    out.append(st)
             continue
         if not COMMON_SUBJECT.search(s) and any(PREFERRED_SUBJECT.search(p) for p in sents[max(0, i - 3): i]):
             continue  # the subject is a preferred stock named just before
         past_raise = bool(PAST_RAISE.search(s))
         amounts = [a for a in find_amounts(s) if a[3] == "per_share"]  # per-ADS amounts restate the same dividend
+        if mixed:   # an amount is the common dividend's if no preferred term sits between it and the common subject
+            amounts = [a for a in amounts
+                       if (cm := COMMON_SUBJECT.search(s, a[0])) and not PREFERRED_TERMS.search(s[a[0]: cm.start()])]
         status = classify(STATUS_RULES, NOT_DIVIDEND_ACTION.sub(" ", s), "mention")
         if status == "cancelled" and (SCRIP_PROGRAMME.search(s) or (SHARE_CANCEL.search(s) and not DIRECT_DIVIDEND_CANCEL.search(s))):
             # ending a scrip programme, or cancelling bought-back shares, is not cancelling a dividend
@@ -331,6 +399,10 @@ def extract(text: str, market: str = "US") -> list[Statement]:
             if find_amounts(nxt) or len(nxt) > 600 or SPLIT_SENTENCE.search(nxt):
                 break
             follow.append(nxt)
+        if mixed:   # dates: only the part of the following text about the common dividend
+            tail = " ".join(follow)
+            cm = COMMON_DIVIDEND_CLAUSE.search(tail)
+            follow = [tail[cm.start():]] if cm else []
         window = " ".join([s, *follow])
         roles = _assign_roles(window)
         if past_raise and not _assign_roles(s):
@@ -338,7 +410,10 @@ def extract(text: str, market: str = "US") -> list[Statement]:
         multi = len(amounts) > 1
         for pos, amount, ccy, unit in amounts:
             # with several amounts in one sentence, classify the kind from the text nearest each amount
-            ctx = s[max(0, pos - 160): pos + 60] if multi else s
+            # ... and when the sentence also mentions a dividend in kind ("this additional extraordinary dividend, exclusively
+            # in kind": Sanofi 2022), the cash amount's kind comes from its own neighbourhood, not the in-kind one's words
+            clause_end = s.find(",", pos) if s.find(",", pos) > 0 else pos + 60
+            ctx = s[max(0, pos - 160): pos + 60] if multi else s[max(0, pos - 60): clause_end] if re.search(r"\bin kind\b", s, re.I) else s
             kind = classify(KIND_RULES, ctx, "regular" if market == "US" else "unknown")
             st = Statement(kind=kind, status=status, amount=amount, currency=ccy, unit=unit,
                            quote=s[:600], **({} if multi and len(roles) < 2 else roles))

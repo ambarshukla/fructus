@@ -10,6 +10,7 @@ Steps:
   ingest      list + fetch + screen new filings, run the rule extractor              (network: SEC)
   reextract   run the CURRENT rule version over dividend filings it hasn't read     (no network)
   xbrl        per-share dividends from issuers' XBRL facts (US)                      (network: SEC)
+  xbrl-derive the same, from the facts already stored (derived Q4s; no network)
   llm         second-opinion extraction with local Ollama on hard cases (--budget N filings)
   compare     recompare rule vs LLM readings, open review items for disagreements
   match       new statements -> events (permanent ids) + review decisions applied
@@ -23,7 +24,7 @@ from __future__ import annotations
 
 import argparse
 
-STEPS = ["migrate", "reference", "import-v1", "ingest", "reextract", "xbrl", "llm", "compare", "match", "checks", "archive",
+STEPS = ["migrate", "reference", "import-v1", "ingest", "reextract", "xbrl", "xbrl-derive", "llm", "compare", "match", "checks", "archive",
          "predict", "refresh"]
 
 
@@ -54,6 +55,9 @@ def main() -> None:
     if step == "xbrl" or routine:
         from .xbrl import load_xbrl
         load_xbrl(tickers)
+    if step == "xbrl-derive":
+        from .xbrl import load_xbrl
+        load_xbrl(tickers, offline=True)
     if step == "llm":
         from .llm import run_llm
         run_llm(budget=a.budget, tickers=tickers)
