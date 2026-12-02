@@ -34,3 +34,13 @@ def test_supervisory_board_is_not_a_regulator():
          "appropriation of retained earnings to the General Meeting, which will also provide for a dividend.")
     assert "regulator" not in sentence_signals(s)
     assert "regulator" in sentence_signals("The PRA asked the bank not to pay the dividend; the supervisor's request was accepted.")
+
+
+def test_a_buyback_approval_is_not_a_regulator_restriction():
+    """Deutsche Bank (6-K, 2025): a supervisor approving a buyback is good news for capital returns, not a warning."""
+    s = ("The bank has received supervisory authorization for further share repurchases of € 750 million so far in 2025 and "
+         "plans to propose 2024 dividends of € 1.3 billion, or € 0.68 per share, at its Annual General Meeting in May 2025.")
+    assert "regulator" not in sentence_signals(s)
+    assert "regulator" not in sentence_signals("Net profit of € 2.6 billion after regulatory deductions for future common share dividends.")
+    # a regulator asking for restraint still counts
+    assert "regulator" in sentence_signals("The European Central Bank recommended that banks refrain from paying dividends until further notice.")

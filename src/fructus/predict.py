@@ -587,11 +587,18 @@ NOT_SHAREHOLDER = re.compile(r"dividend equivalent|\bRSUs?\b|restricted stock|pe
                              # a stock dividend creating a share class (Meta's Class C), employee awards in other words
                              # ("share units ... suspension, forfeiture, or clawback": Deutsche Bank), award agreements
                              r"\bstock dividend\b|share units?|forfeiture|clawback|\bParticipant\b", re.I)
+# A supervisor approving capital returns is not a restriction: "we received supervisory authorization for a EUR 1bn share
+# buyback" (Deutsche Bank) scored +1 "regulator" (D-031). Only the regulator signal is dropped; a cut in the same sentence
+# still counts.
+REGULATOR_APPROVAL = re.compile(r"(?:supervisory|regulatory)\s+(?:approval|authori[sz]ation|consent)|"
+                                r"(?:approv\w*|authori[sz]\w*|consent\w*)\b[^.]{0,40}\b(?:buy-?back|repurchase)|"
+                                # capital accounting: "net profit ... after regulatory deductions for future dividends"
+                                r"regulatory deductions?", re.I)
 
 
 def lexicon_version() -> str:
     import hashlib
-    src = repr([(n, w, rx.pattern) for n, w, rx in RISK_LEXICON]) + BOILERPLATE.pattern + SHARE_CANCEL.pattern + NOT_SHAREHOLDER.pattern
+    src = repr([(n, w, rx.pattern) for n, w, rx in RISK_LEXICON]) + BOILERPLATE.pattern + SHARE_CANCEL.pattern + NOT_SHAREHOLDER.pattern + REGULATOR_APPROVAL.pattern
     return "risk@" + hashlib.sha256(src.encode()).hexdigest()[:10]
 
 
@@ -600,7 +607,9 @@ def sentence_signals(s: str) -> list[str]:
     hypothetical, employee awards or preferred stock."""
     if len(s) > 700 or "dividend" not in s.lower() or BOILERPLATE.search(s) or NOT_SHAREHOLDER.search(s):
         return []
-    return [sig for sig, _, rx in RISK_LEXICON if rx.search(s) and not (sig in ("cancel", "suspend") and SHARE_CANCEL.search(s))]
+    return [sig for sig, _, rx in RISK_LEXICON if rx.search(s)
+            and not (sig in ("cancel", "suspend") and SHARE_CANCEL.search(s))
+            and not (sig == "regulator" and REGULATOR_APPROVAL.search(s))]
 
 
 def build_signals(con, run_id: int | None = None, log=print) -> int:

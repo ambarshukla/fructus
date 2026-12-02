@@ -284,3 +284,26 @@ def test_dividend_table_in_a_periodic_report():
     assert [(x.amount, x.record_date, x.pay_date) for x in out] == [(0.525, "2025-03-14", "2025-03-26"), (0.525, "2025-12-15", "2025-12-23")]
     # a table of two dates and an amount without that header is not read
     assert extract("Issue Date | Maturity Date | Coupon |\nMarch 14, 2025 | March 26, 2035 | $ | 4.250 |\n") == []
+
+
+def test_bare_cents_take_the_issuers_currency():
+    """Deutsche Bank 6-K (2025): "We will propose a dividend of 68 cents per share to the Annual General Meeting".
+    Read as USD 0.68, it sat next to the real EUR 0.68 proposal as a phantom dollar dividend. BP and Shell declare in
+    US cents, so for US and UK issuers a bare "cents" stays USD."""
+    s = one("We will propose a dividend of 68 cents per share to the Annual General Meeting on May 22, 2025.", "DE")
+    assert (s.amount, s.currency, s.status) == (0.68, "EUR", "proposed")
+    assert one("The Board declared a quarterly dividend of 8.25 cents per share.", "UK").currency == "USD"
+    assert one("The Board declared a quarterly dividend of 26 cents per share, payable on March 10, 2025.").currency == "USD"
+    # an explicit "US cents" is USD wherever it is written
+    assert find_amounts("a dividend of 31 US cents per ADS", "EUR")[0][2] == "USD"
+
+
+def test_dividend_of_amount_payable_without_per_share():
+    """Alphabet's earnings 8-Ks (2025-26) never say "per share", so four quarters were missed. That left a hole a year
+    back from the latest dividend, and the explorer showed no projection for a company with a plain quarterly record."""
+    s = one("Alphabet's Board of Directors declared a quarterly cash dividend of $0.21 payable on June 16, 2025 to "
+            "stockholders of record for each of the Company's Class A, Class B, and Class C shares as of June 9, 2025.")
+    assert (s.amount, s.record_date, s.pay_date) == (0.21, "2025-06-09", "2025-06-16")
+    # totals stay out: no "dividend of <amount> payable" shape
+    assert find_amounts("Dividend payments to stockholders were $1.2 billion, payable quarterly.") == []
+    assert find_amounts("Dividends of $87 were declared on the preferred stock, payable on March 1.") == []

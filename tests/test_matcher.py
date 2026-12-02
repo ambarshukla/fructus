@@ -313,3 +313,19 @@ def test_duplicates_left_by_carried_readings_are_merged(con, world):
     assert len(merged) == 1 and merged[0]["merged_into"] is not None
     assert run(con, iss) == {}
     assert a
+
+
+def test_a_later_declaration_does_not_date_an_earlier_xbrl_quarter(con, world):
+    """Alphabet 2025: its earnings 8-Ks were unread, so each quarter was an undated XBRL-only event. Once the 8-Ks
+    were read, the Dec 2025 declaration (announced 29 Oct) filled the Q2 2025 XBRL event (pending_fill), which then
+    claimed to be known in July. A declaration only dates the XBRL quarter it was made in; the XBRL total moves to
+    the dividend of its own quarter."""
+    iss = world.issuer()
+    xbrl(con, iss, "2025-04-01", "2025-06-30", 0.21, "2025-07-24")    # Q2, nothing read from text yet
+    run(con, iss)
+    world.statement(iss, "2025-04-24", amount=0.21, pay="2025-06-16", record="2025-06-09")   # Q2's declaration, read late
+    world.statement(iss, "2025-10-29", amount=0.21, pay="2025-12-15", record="2025-12-08")   # Q4's declaration
+    run(con, iss)
+    got = sorted((str(e["pay_date"]), str(e["first_seen"])) for e in rows(con, "SELECT * FROM v_events"))
+    assert got == [("2025-06-16", "2025-04-24"), ("2025-12-15", "2025-10-29")]
+    assert run(con, iss) == {}
