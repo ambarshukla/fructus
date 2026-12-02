@@ -245,3 +245,14 @@ def test_xbrl_left_alone_by_a_reread_moves_to_its_quarter(con, world):
     linked = rows(con, "SELECT event_id, change FROM event_versions WHERE statement_id=%s ORDER BY recorded_at", (x,))
     assert [v["change"] for v in linked][-2:] == ["retracted", "xbrl_confirms"] and linked[-1]["event_id"] == e["event_id"]
     assert run(con, iss) == {}     # repaired once; nothing to do on the next run
+
+
+def test_xbrl_quarter_total_is_placed_by_its_quarter(con, world):
+    """AT&T: Q1 2025's total was first tagged as a comparative in the Q1 2026 10-Q. The event is first seen in
+    2026, but v_events.quarter_end places it in Q1 2025; a text-described event has no quarter_end."""
+    iss = world.issuer()
+    xbrl(con, iss, "2025-01-01", "2025-03-31", 0.2775, "2026-04-27")
+    world.statement(iss, "2026-03-27", amount=0.2775, pay="2026-05-01", record="2026-04-10")
+    run(con, iss)
+    got = {str(e["quarter_end"]): str(e["first_seen"]) for e in rows(con, "SELECT * FROM v_events ORDER BY id")}
+    assert got == {"2025-03-31": "2026-04-27", "None": "2026-03-27"}

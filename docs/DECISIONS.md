@@ -322,3 +322,26 @@ are withdrawn, nothing is deleted.
   "such RSU vests or is cancelled" had scored GE's risk as elevated.
 - **Forecasts.** `annual_raise` does not repeat a raise above 20% a year later: a step that size is a
   reset (Devon's +33% after its 2026 merger), not a habit.
+
+## D-028 Basics audit of every company: XBRL quarters placed by their quarter, scope stated, preferred text out of risk
+A read-only audit graded every company on its own terms: dividends per year against the cadence and the issuer's
+XBRL quarters, the share of dividends with dates, suspected duplicates, the age of the latest dividend, and risk
+signals quoting preferred stock or debt. Triggered by AT&T and GE pages that could not be reconciled with an
+external dividend history.
+- **Source gap, not a bug:** GE, AT&T, 3M and Walgreens (and partly META, Alphabet) announce dividends by press
+  release, not on SEC filings. SEC has the XBRL quarterly total, so these companies have correct amounts but no ex,
+  record or pay dates. Shown as "quarter to <date>" rows; nothing is invented.
+- **XBRL quarters placed by their quarter** (migration 005, `v_events.quarter_end`): an XBRL-only event is first
+  seen when a filing first tagged its quarter, which can be a later year's comparative (AT&T's Q1 2025 total was
+  first tagged in the Q1 2026 10-Q). Ordered by first seen, it sat in the wrong year and looked like a duplicate,
+  and checks compared it with the wrong neighbours. Checks, the overview and the explorer now order such events
+  by `quarter_end`; the explorer labels them "quarter to 31 Mar 2025" (first-reported date on hover).
+- **Risk lexicon:** sentences about preferred stock, a Series, arrears, notes or debentures are skipped. AT&T's
+  10-K boilerplate "We will not pay interest ... on any dividend payment that may be in arrears on the Series A"
+  had scored its risk as high in six filings.
+- **Scope stated, not implied:** some companies are scanned only for one episode (BP and Shell Jan 2020 – Mar 2021,
+  Barclays and Lloyds 2020: the 2020 dividend cuts). Where a company's last scan window closed more than a year
+  ago, pages say "filings scanned Jan 2020 – Mar 2021 only" and "later dividends are outside the scope of this
+  site, not missing", instead of "none since". Elsewhere "none since" became "none found since".
+- **Overview "latest":** dividends of type `unknown` (most non-US readings) now count, shown as "dividend"
+  (Sanofi showed its 2025 €3.92 with "none since" while its 2026 €4.12 was on record).

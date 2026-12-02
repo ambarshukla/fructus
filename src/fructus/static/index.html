@@ -94,8 +94,11 @@ function card(c) {
   const when = (d) => d ? (d < today ? ", paid " : ", payable ") + d : "";
   // a last dividend more than ~15 months old with nothing after it: say so, plainly
   const stale = c.latest && c.latest.pay_date && (new Date(today) - new Date(c.latest.pay_date)) / 864e5 > 460;
-  const latest = stale ? `Last dividend found: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind}${when(c.latest.pay_date)}; none since`
-    : c.latest ? `Latest: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind}${when(c.latest.pay_date)}`
+  const scope = scanScope(c.windows);
+  const latest = scope && scope.closed
+    ? `${c.latest ? `Latest found: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind === "unknown" ? "dividend" : c.latest.kind}${when(c.latest.pay_date)}<br>` : ""}<span class="muted">Filings scanned ${scope.label} only</span>`
+    : stale ? `Last dividend found: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind === "unknown" ? "dividend" : c.latest.kind}${when(c.latest.pay_date)}; none found since`
+    : c.latest ? `Latest: <b>${money(c.latest.amount, c.latest.currency)}</b> ${c.latest.kind === "unknown" ? "dividend" : c.latest.kind}${when(c.latest.pay_date)}`
     : c.suspended ? `<span class="muted">No regular dividend since the suspension</span>`
     : `<span class="muted">No regular dividend extracted</span>`;
   return `<a class="card co" href="/company/${c.ticker}"><span class="t">${c.ticker}</span><span class="n">${esc(c.name)}</span>

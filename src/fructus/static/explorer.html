@@ -171,7 +171,9 @@ function renderDetail(d) {
   const c = d.company, m = d.market;
   document.title = `fructus · ${c.ticker} ${c.name}`;
   $("#pane").scrollTop = 0;
-  const evs = [...d.events].sort((a, b) => (b.pay_date || b.record_date || b.ex_date || b.first_seen).localeCompare(a.pay_date || a.record_date || a.ex_date || a.first_seen));
+  // undated XBRL quarter totals sort by the quarter they cover, not by the (possibly a year later) filing that reported them
+  const evKey = (e) => e.pay_date || e.record_date || e.ex_date || e.quarter_end || e.first_seen;
+  const evs = [...d.events].sort((a, b) => evKey(b).localeCompare(evKey(a)));
   const firm = evs.filter((e) => ["paid", "declared"].includes(e.status) && e.amount != null && e.kind !== "policy");
   const latest = firm.find((e) => e.kind !== "special") || firm[0];
   // checks that need a look: per-dividend ones carry their event (for the date, amount and source link)
@@ -283,7 +285,7 @@ function checksSection(issues, c) {
   const order = { fail: 0, warn: 1 };
   const rows = [...issues].sort((a, b) => order[a.result] - order[b.result] || a.check_name.localeCompare(b.check_name)).map((k, i) => {
     const e = k.ev, v = e?.versions?.[0];
-    const div = e ? `${e.kind === "policy" ? "policy statement" : money(e.amount, e.currency)} <span class="muted">${fmtD(e.pay_date || e.record_date || e.first_seen) ?? ""}</span>` : `<span class="muted">whole company</span>`;
+    const div = e ? `${e.kind === "policy" ? "policy statement" : money(e.amount, e.currency)} <span class="muted">${fmtD(e.pay_date || e.record_date || e.quarter_end || e.first_seen) ?? ""}</span>` : `<span class="muted">whole company</span>`;
     return `<tr class="${i >= HIST_ROWS ? "more" : ""}"><td><span class="pill ${k.result === "fail" ? "cancelled" : ""}" style="${k.result === "warn" ? "border:1px solid var(--warning);color:var(--warning);background:transparent" : ""}">${k.result}</span></td>
       <td>${esc(k.check_name.replace(/_/g, " "))}</td><td style="white-space:nowrap">${div}</td>
       <td style="white-space:normal">${esc(k.detail || "")}</td>
@@ -324,7 +326,11 @@ function renderProjections(p, d) {
     const last = d.events.filter((e) => ["paid", "declared"].includes(e.status) && e.kind !== "policy" && e.amount != null)
       .sort((a, b) => (a.pay_date || a.record_date || a.first_seen).localeCompare(b.pay_date || b.record_date || b.first_seen)).pop();
     const when = last ? (last.pay_date ? "paid " + fmtD(last.pay_date) : "declared " + fmtD(last.first_seen)) : "";
-    h += `<div class="card muted">No projection. Last dividend found: ${last ? `<b>${money(last.amount, last.currency)}</b> ${esc(last.kind)}, ${when}` : "—"}.
+    const scope = scanScope(c.windows);
+    if (scope && scope.closed) h += `<div class="card muted">No projection: this company's filings are scanned for ${scope.label} only
+      (${esc(c.look_for || "a single episode")}). Last dividend found in that period: ${last ? `<b>${money(last.amount, last.currency)}</b> ${esc(last.kind)}, ${when}` : "—"}.
+      Later dividends are outside the scope of this site, not missing.</div>`;
+    else h += `<div class="card muted">No projection. Last dividend found: ${last ? `<b>${money(last.amount, last.currency)}</b> ${esc(last.kind)}, ${when}` : "—"}.
       No dividend found after it in the filings scanned${c.last_filing ? ` (through ${fmtD(c.last_filing)})` : ""}.</div>`;
   } else if (!rows_.length && !d.events.some((e) => ["paid", "declared"].includes(e.status) && e.amount != null && e.kind !== "policy")) {
     h += `<div class="card muted">No projection: no dividend found in the filings scanned${c.last_filing ? ` (through ${fmtD(c.last_filing)})` : ""}.</div>`;
@@ -391,7 +397,11 @@ function histRow(e, i) {
     const xOnly = vs.every((v) => v.method === "xbrl");   // XBRL facts carry an amount but no dates
     const adj = e.split_adj_amount != null && Math.abs(e.split_adj_amount - e.amount) > 1e-9
       ? ` title="as filed; ${money(e.split_adj_amount, e.currency)} per share today (split-adjusted)"` : "";
-    row = `<tr class="${more}">${dt(e.first_seen)}${dt(e.ex_date, e.ex_date_derived ? `<span class="muted" title="derived from the market's settlement rule">*</span>` : "")}
+    // an XBRL quarter total: say which quarter, and when it was first reported (a comparative can come a year later)
+    const firstCell = xOnly && e.quarter_end
+      ? `<td class="dt" title="quarterly total from the issuer's XBRL, first reported ${e.first_seen}">quarter to ${fmtD(e.quarter_end)}</td>`
+      : dt(e.first_seen);
+    row = `<tr class="${more}">${firstCell}${dt(e.ex_date, e.ex_date_derived ? `<span class="muted" title="derived from the market's settlement rule">*</span>` : "")}
       ${dt(e.record_date)}${dt(e.pay_date)}
       <td class="amt ${e.status === "cancelled" ? "cx" : ""}"${adj}>${money(e.amount, e.currency)}${adj ? "<sup>†</sup>" : ""}</td>
       <td><span class="dot" style="background:${kindColor(e.kind)}"></span>${e.kind}</td>
