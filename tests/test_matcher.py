@@ -373,3 +373,26 @@ def test_a_report_of_the_payment_settles_a_proposal(con, world):
     run(con, iss)
     [e] = rows(con, "SELECT * FROM v_events")
     assert (e["status"], str(e["pay_date"]), str(e["first_seen"])) == ("paid", "2023-06-01", "2023-02-03")
+
+
+def test_year_total_at_an_interim_payer_is_not_a_dividend():
+    from types import SimpleNamespace
+
+    from fructus.matcher import Issuer
+    base = {"method": "rule", "slot": None, "dividend_type": "unknown", "pay_date": None, "record_date": None, "ex_date": None}
+    total = base | {"status": "proposed", "quote": "to pay a dividend of EUR 2.64 per share for the 2021 fiscal year"}
+    agm = base | {"status": "approved", "quote": "The Shareholders' Meeting of May 29, 2026 approved the distribution of "
+                                                 "an ordinary dividend at EUR 3.40 per share."}
+    final = total | {"slot": "final"}
+    interim_payer, annual_payer = SimpleNamespace(pays_interims=True), SimpleNamespace(pays_interims=False)
+    assert Issuer.annual_total(interim_payer, total) and Issuer.annual_total(interim_payer, agm)
+    assert not Issuer.annual_total(interim_payer, final)            # a final is a payment
+    assert not Issuer.annual_total(annual_payer, total)             # SAP / Sanofi: the year's dividend IS the payment
+
+
+def test_final_never_links_to_an_interim():
+    from fructus.matcher import Issuer
+    e = {"slot": "interim", "dividend_type": "regular", "currency": "EUR"}
+    s = {"slot": "final", "kind": "final", "currency": "EUR"}
+    assert not Issuer.compatible(e, s)
+    assert Issuer.compatible(e, s | {"slot": "interim", "kind": "interim"})

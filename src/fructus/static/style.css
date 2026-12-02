@@ -99,7 +99,7 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
   border-radius: 6px; padding: 7px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); max-width: 340px; display: none; z-index: 4; }
 .tip b { color: var(--text-primary); }
 .two { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 960px) { .two { grid-template-columns: 1fr; } }
+@media (max-width: 960px) { .two { grid-template-columns: minmax(0, 1fr); } }   /* minmax: a wide table scrolls in its box, not the page */
 .versions { list-style: none; padding: 0; margin: 0; border-left: 2px solid var(--border); }
 .versions li { position: relative; padding: 0 0 12px 16px; }
 .versions li::before { content: ""; position: absolute; left: -6px; top: 5px; width: 10px; height: 10px; border-radius: 50%;
@@ -119,6 +119,7 @@ button.primary { background: var(--accent); color: #fff; border-color: var(--acc
 @media (max-width: 760px) { .stmt { grid-template-columns: 1fr; } header.top { flex-wrap: wrap; gap: 8px 16px; padding: 10px 16px; }
   header.top nav { flex-wrap: wrap; gap: 6px 14px; min-width: 0; } main { padding: 16px; } }
 .scroll { max-height: 560px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
+#events td { white-space: nowrap; }   /* "2027-03-31" never breaks at the hyphen on a phone; the table scrolls instead */
 .caltab td { padding: 4px; height: 52px; }
 .caltab th { text-align: center; }
 .chip { font-size: 11.5px; line-height: 1.3; background: var(--surface-2); border: 1px solid var(--border); border-left: 4px solid var(--series-1);

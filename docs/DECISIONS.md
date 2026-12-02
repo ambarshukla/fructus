@@ -471,3 +471,50 @@ D-031 left three things open; tracing them led to two rules in the matcher and a
   2017, GE 2024); 1 event created (TotalEnergies' final); risk unchanged; backtest n=497, median 0.89%.
 - **Still open**: TotalEnergies' annual total (EUR 3.40 for 2025, the sum of its four interims) still shows as a
   proposed dividend of its own; it needs a rule for annual totals of interim payers.
+
+## D-033 Whose dividend is it, and is it one payment or a year's total
+A walk of the live TotalEnergies page after D-032 found a red "suspended" marker in 2021 and no July finals before
+2026. Following those led to the same two questions across four issuers: is the dividend the issuer's own, and is a
+figure one payment or a year's total.
+- **Not the issuer's dividend.** Dividends another company pays the issuer ("suspend distribution of dividends from gas
+  transport company in Myanmar": TotalEnergies' false suspension); a subsidiary paying its parent ("the board of
+  Kookmin Bank, a wholly-owned subsidiary of KB Financial Group, ... declare a cash dividend of KRW 2,550"; "As the sole
+  shareholder of Shinhan Bank, the Company is entitled to receive ...", also when a line break cut the sentence); a
+  Japanese parent's attached subsidiary results ("Hino Motors, Ltd. (7205) Financial Results ... we will not pay a
+  year-end dividend" inside Toyota's 6-K: text under another securities code's results header is skipped, so
+  `extract` now takes the issuer's home code); bond terms ("if it is decided not to pay out dividends"); a depositary
+  moving a date ("has cancelled the ADS Record Date"). These made 11 KB and Shinhan events, a Toyota "cancelled"
+  year-end, two Shinhan "cancelled" dividends and TotalEnergies' "suspended".
+- **A year's total is not a payment** (matcher, `annual_total`). At an issuer with interim dividends on record, an
+  undated figure without a slot that is described as a year's ("for the 2021 fiscal year", "global dividend",
+  "ordinary plus special", "Approval of the 2021 financial statements and payment of the EUR 2.64 dividend") or that an
+  AGM approves is the sum of the year's payments: logged as `annual_total`, not matched. Annual payers (SAP, Sanofi,
+  Deutsche Bank) have no interims on record, so their single dividend, told in the same words, is unaffected.
+- **Finals.** An explicit final wins over the interims its sentence mentions ("considering the first three interim
+  dividends ..., the final ordinary dividend ... will be EUR 0.79"; "i.e. a balance of EUR 0.66"), but not "in lieu of a
+  final dividend" (HSBC). "Subject to approval at the Shareholders' Meeting, ... will be" is a proposal. TotalEnergies'
+  half-year table of the last fiscal year ("Dividend 2021 | First interim | ... | Final | Amount | ... | Ex-dividend date
+  | ... | Payment date | ...") and its February "the final dividend for fiscal year 2023 will be 0.79 EUR/share ...
+  timetable" are parsed, so every final has its dates and is first seen when proposed. The matcher never links a final
+  to an interim (both are "regular"), and merges an undated non-US declaration into the dated event it describes, as it
+  already did for proposals.
+- **History is not a dividend**: "the quarterly dividends that have already been paid (KRW 2,762 per share)" (KB), as
+  "after having paid" already was. With that figure gone, the record date three sentences on ("The record date is
+  February 27, 2026") reaches KB's own year-end dividend: the date lookahead is three sentences, still stopping at a
+  sentence with its own amount, and now also at a buyback ("Effective February 7, 2024, the Board authorized ... to
+  repurchase" is not the pay date of Disney's dividend before it).
+- **Version log** (looked at, not changed): about three in four `event_versions` rows are `carried_from_previous_reading`.
+  Each extractor version writes new statements for every filing and each is linked once; that is the provenance of
+  every reading, not duplication, and the database is append-only.
+- **Rehearsed** six times on copies of production; the last: 7 events created (6 TotalEnergies finals, Devon's Sep 2021
+  dividend), 12 withdrawn (11 KB and Shinhan subsidiary payouts, TotalEnergies' EUR 3.40 total), 2 merged, a second
+  `match` changes nothing. Forecast backtest n=510, median error 0.84%; TotalEnergies' timing error 182 -> 3 days
+  (amount 5.7% -> 1.1%), KB 49 -> 4 days, Shinhan 54 -> 3 days. Reading-level diff over all 1,601 filings: 85 readings,
+  each checked.
+- **Still open**: TotalEnergies' Oct 2021 interim (declared before the scan window, reported in a table 9 months after
+  payment, so it is history to the matcher); KB's FY2021 interim (KRW 750) is labelled final and undated; the risk
+  backtest reads Shinhan's move from a year-end to quarterly dividends as a cut.
+- **Phone width, checked at a true 390 px** (Chrome's DevTools device emulation; a headless window stops at ~500 px):
+  every page now fits the screen. Two pages overflowed sideways: below 960 px the company page's grid column took the
+  events table's full width (`1fr` keeps an automatic minimum; now `minmax(0, 1fr)`, so the table scrolls in its own
+  box), and the overview's matching table now scrolls in its card. Event dates no longer break at the hyphen.

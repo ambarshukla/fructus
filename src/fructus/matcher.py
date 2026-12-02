@@ -40,6 +40,7 @@ unless `match_window_days` is set for it in companies.yaml.
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from datetime import date, timedelta
 
@@ -109,8 +110,21 @@ def anchor(x: dict) -> str | None:
 STATEMENT_SQL = """
     SELECT s.statement_id, s.method, s.issuer_id, s.dividend_type, s.slot, COALESCE(s.slot, s.dividend_type) AS kind,
            s.status, s.amount, s.currency, s.unit, s.ex_date, s.record_date, s.pay_date, s.period_start, s.period_end,
-           s.known_at, (s.known_at AT TIME ZONE 'America/New_York')::date AS kdate, s.superseded_at, s.accession
+           s.known_at, (s.known_at AT TIME ZONE 'America/New_York')::date AS kdate, s.superseded_at, s.accession, s.quote
     FROM statements s"""
+
+# A year's dividend told as one figure: "a dividend of EUR 2.64 per share for the 2021 fiscal year", "payment of a global
+# dividend of EUR 3.81 (ordinary and special dividend)". For a company that pays interims that is the SUM of the year's
+# payments (TotalEnergies: three interims plus a final), not a payment of its own. For an annual payer (SAP, Sanofi) the
+# same words describe its one dividend, so the rule only applies to issuers with interim dividends on record.
+ANNUAL_TOTAL = re.compile(r"\bfor (?:the |that |its )?(?:(?:19|20)\d\d\s+)?(?:fiscal|financial)\s+year\b|\bfor (?:fiscal|financial) year\b"
+                          r"|\bfor the year ended\b|\bdividend for (?:19|20)\d\d\b|\bglobal dividend\b|\bordinary (?:plus|and) special\b"
+                          r"|\btotal (?:amount|dividend)\b|\bfull[- ]year dividend\b"
+                          # "Approval of the 2021 financial statements and payment of the EUR 2.64 per share dividend"
+                          r"|\b(?:19|20)\d\d financial statements\b", re.I)
+
+
+AGM = re.compile(r"\bshareholders\W{0,2}s?\W? (?:general )?meeting\b|\bgeneral meeting\b|\bAGM\b", re.I)
 
 
 class Issuer:
@@ -133,6 +147,9 @@ class Issuer:
             if v["event_id"] in self.events:
                 self.events[v["event_id"]]["versions"].append(v)
         self.policies = rows(con, "SELECT * FROM policy_actions WHERE issuer_id=%s AND withdrawn_at IS NULL", (self.id,))
+        # interim slots come from the extractor ("first interim dividend"), never from this rule, so no feedback loop
+        self.pays_interims = bool(con.execute("SELECT 1 FROM statements WHERE issuer_id=%s AND slot='interim' AND superseded_at IS NULL "
+                                              "LIMIT 1", (self.id,)).fetchone())
 
     # ---------------------------------------------------------------- the window
 
@@ -153,6 +170,8 @@ class Issuer:
         ek, sk = e["slot"] or e["dividend_type"], s["kind"]
         if kind_class(ek) != kind_class(sk) and "unknown" not in (ek, sk):
             return False
+        if e["slot"] and s["slot"] and e["slot"] != s["slot"]:
+            return False   # a final is never the same payment as an interim, though both are "regular"
         return not (e["currency"] and s["currency"] and e["currency"] != s["currency"])
 
     @staticmethod
@@ -315,7 +334,19 @@ class Issuer:
                                         WHERE x.review_id=r.review_id AND x.role IN ('subject', 'rule') AND s.superseded_at IS NOT NULL)""",
                          (self.id,))
 
+    def annual_total(self, s: dict) -> bool:
+        """An undated, slot-less figure for a whole year, at a company that pays interims: a total, not a dividend."""
+        return (self.pays_interims and s["method"] in ("rule", "llm") and s["slot"] is None and s["dividend_type"] != "special"
+                and not (s["pay_date"] or s["record_date"] or s["ex_date"]) and s["status"] in ("proposed", "approved", "mention")
+                and bool(ANNUAL_TOTAL.search(s.get("quote") or "")
+                         # what an AGM approves at an interim payer is the year (a final is named as one): "The
+                         # Shareholders' Meeting of May 29, 2026 approved the distribution of an ordinary dividend at EUR 3.40"
+                         or (s["status"] == "approved" and AGM.search(s.get("quote") or ""))))
+
     def match(self, s: dict) -> str:
+        if self.annual_total(s):   # before carry: a total once linked as a dividend is let go on the next re-read
+            self.record(s, "ignored", "annual_total")
+            return "ignored"
         if s["method"] in ("rule", "llm"):
             carried = self.carry(s)
             if carried:
@@ -539,7 +570,8 @@ class Issuer:
         fixed rule because an identical re-read is carried to the event its earlier reading was on (`carry`): Alphabet's
         Dec 2026 dividend existed twice; Sanofi's paid dividends had undated twins made of later approvals.
           - two dated events of the same class, currency and amount with the same pay date or record date
-          - an undated event made only of proposals/approvals that today's matching would place on a dated event
+          - an undated event made only of proposals/approvals (or, outside the US, undated declarations) that today's
+            matching would place on a dated event
         Append-only: the loser's readings are retracted and linked to the survivor, and the loser is marked `merged`
         with `merged_into`, so its id stays resolvable."""
         n = 0
@@ -558,7 +590,9 @@ class Issuer:
                     best = max([e, *twins], key=lambda x: (len(in_force(x["versions"])), -x["event_id"]))
                     if best is not e:
                         target = best
-            elif live and all(v["method"] != "xbrl" and v["status"] in ("proposed", "approved") for v in live):
+            # (outside the US an undated "declared" is matched like a proposal, see match(): it gets the same merge)
+            elif live and all(v["method"] != "xbrl" and (v["status"] in ("proposed", "approved")
+                                                         or (v["status"] == "declared" and self.market != "US")) for v in live):
                 fd = min(v["kdate"] for v in live)
                 cands = [o for o in self.events.values() if o is not e and anchor(o) and o["currency"] == e["currency"]
                          and self.compatible(o, ek) and same_amount(o["amount"], e["amount"])]

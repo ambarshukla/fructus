@@ -43,6 +43,11 @@ def wanted(company: dict, f: dict) -> bool:
     return True
 
 
+def home_codes() -> dict[int, str]:
+    """CIK -> home-market securities code ("7203" for Toyota), for rules.extract's own_code."""
+    return {c["cik"]: str(c["home"][0]) for c in companies() if c.get("home")}
+
+
 def split_kind(kind: str | None) -> tuple[str, str | None]:
     """The extractors' single `kind` mixes the dividend's type with its slot in the year. Stored apart:
     'interim' -> ('regular', 'interim'); 'special' -> ('special', None)."""
@@ -92,7 +97,7 @@ def ingest(tickers: list[str] | None = None, log=print) -> dict:
     con = connect()
     migrate(con, log)
     issuer = {r["ticker"]: r for r in rows(con, "SELECT issuer_id, ticker, cik FROM v_issuers")}
-    summary = {}
+    summary, codes = {}, home_codes()
     with Run(con, "ingest") as run:
         for c in companies():
             if tickers and c["ticker"] not in tickers:
@@ -116,7 +121,7 @@ def ingest(tickers: list[str] | None = None, log=print) -> dict:
                     log(f"  ! {c['ticker']} {f['accession']}: {e}")
                     continue
                 mentions = bool(DIVIDEND_HINT.search(text))
-                extracted = [s.as_dict() for s in rules.extract(text, c["market"])] if mentions else []
+                extracted = [s.as_dict() for s in rules.extract(text, c["market"], codes.get(c["cik"]))] if mentions else []
                 raw = sec.submission(c["cik"], f["accession"])   # archived by filing_text on first fetch
                 now = datetime.now(timezone.utc)
                 con.execute(
@@ -149,11 +154,11 @@ def reextract(log=print) -> int:
                         WHERE f.mentions_dividend AND NOT EXISTS
                           (SELECT 1 FROM extractions x WHERE x.accession=f.accession AND x.extractor=%s)
                         ORDER BY f.accepted_at""", (RULES_VERSION,))
-    n = 0
+    n, codes = 0, home_codes()
     with Run(con, "reextract") as run:
         for f in todo:
             text, _ = sec.filing_text(f["cik"], f["accession"])
-            items = [s.as_dict() for s in rules.extract(text, f["market"])]
+            items = [s.as_dict() for s in rules.extract(text, f["market"], codes.get(f["cik"]))]
             n += write_statements(con, accession=f["accession"], issuer_id=f["issuer_id"], known_at=f["accepted_at"],
                                   method="rule", extractor=RULES_VERSION, items=items, text=text, run_id=run.id)
             con.commit()

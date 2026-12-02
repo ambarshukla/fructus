@@ -44,6 +44,101 @@ def test_status_only_suspension():
     assert s and s[0].amount is None
 
 
+def test_joint_venture_suspension_is_not_the_issuers():
+    # TotalEnergies 2021: a Myanmar joint venture stopped paying its owners; TotalEnergies' own dividend went on
+    t = "| · | TotalEnergies and Chevron decide to suspend distribution of dividends from gas transport company in Myanmar |"
+    assert not [x for x in extract(t, "FR") if x.status == "suspended"]
+    assert [x for x in extract("The Board decided to suspend the dividend from the third quarter.", "UK") if x.status == "suspended"]
+
+
+def test_hypothetical_and_record_date_cancellations_are_not_cancelled_dividends():
+    for t in ["In addition, if it is decided not to pay out dividends, the interest for the above bonds may also not be paid.",
+              "Citibank, as Depositary under the Deposit Agreement, has cancelled the ADS Record Date for Shinhan Financial "
+              "Group's FY2023 year-end cash dividends, which was initially scheduled for February 23, 2024."]:
+        assert not [x for x in extract(t, "KR") if x.status == "cancelled"]
+
+
+def test_attached_subsidiary_results_are_skipped():
+    t = ("Toyota Motor Corporation (7203) Financial Results for FY2025. The year-end dividend will be 50 yen per share.\n"
+         "Hino Motors, Ltd. (7205) Financial Results for the Fiscal Year Ending March 31, 2025. However, retained earnings "
+         "turned negative, so we are sorry to inform you that we will not pay a year-end dividend.")
+    assert [x for x in extract(t, "JP") if x.status == "cancelled"]          # without the issuer's code: misread
+    got = extract(t, "JP", "7203")
+    assert not [x for x in got if x.status == "cancelled"] and [x.amount for x in got] == [50.0]
+
+
+def test_subsidiary_paying_its_parent_is_not_a_dividend():
+    t = ("On February 7, 2022, the board of directors of Kookmin Bank, a wholly-owned subsidiary of KB Financial Group, passed a "
+         "resolution to declare a cash dividend of KRW 2,550 per common share.")
+    assert not extract(t, "KR")
+    t = ("On February 6, 2025, the board of directors of Shinhan Financial Group passed a resolution to declare year-end cash "
+         "dividends for FY2024 of KRW 540 per common share, subject to shareholder approval.")
+    assert [x.amount for x in extract(t, "KR")] == [540.0]
+
+
+def test_subsidiary_cut_by_a_line_break():
+    t = ("On December 16, 2025, the board of directors of KB Securities, a wholly-owned subsidiary of KB\n\n"
+         "Financial Group Inc., passed a resolution to declare an interim cash dividend of KRW 1,004 per common share.")
+    assert not extract(t, "KR")
+    t = ("Shinhan Bank resolved to establish a record date for an interim dividend and to declare an interim cash dividend of "
+         "KRW 630.67 per common share. This disclosure relates to the determination of the shareholder entitled to receive such "
+         "dividend. As the sole shareholder of Shinhan Bank, the Company is entitled to receive the entire amount of the interim "
+         "dividend. The record date is November 5, 2026.")
+    assert not extract(t, "KR")
+
+
+def test_record_date_three_sentences_on_but_not_past_a_buyback():
+    t = ("On February 5, 2026, the board of directors of KB Financial Group passed a resolution to declare a cash dividend of "
+         "KRW 1,605 per common share. Such cash dividend amount per common share does not include the quarterly dividends "
+         "that have already been paid (KRW 2,762 per share). In the event of any changes to the net income, the board has "
+         "delegated the authority to adjust the dividend. The record date is February 27, 2026 (Korea local time).")
+    assert [(x.amount, x.record_date) for x in extract(t, "KR")] == [(1605.0, "2026-02-27")]
+    t = ("On November 30, 2023, the Board of Directors declared a cash dividend of $0.30 per share, which was paid in January "
+         "2024 to shareholders of record as of December 11, 2023. The Company did not declare a dividend for fiscal 2022. "
+         "Share Repurchase Program. Effective February 7, 2024, the Board of Directors authorized the Company to repurchase "
+         "400 million shares.")
+    assert [x.pay_date for x in extract(t)] == [None]
+
+
+def test_dividends_already_paid_are_history():
+    t = ("Such dividend amount does not include the quarterly cash dividends that have already been paid in fiscal year 2022 "
+         "(three dividend payments each in the amount of KRW 500 per common share for the first, second and third quarters).")
+    assert not [x for x in extract(t, "KR") if x.amount == 500.0]
+
+
+def test_final_wins_over_the_interims_it_mentions():
+    t = ("The Board of Directors has proposed to the Shareholders' meeting of May 25, 2022 to pay a dividend of €2.64 per share "
+         "for the 2021 fiscal year, i.e. a balance of €0.66 per share to be distributed after deduction of those first three "
+         "interim dividends.")
+    assert {(x.kind, x.amount) for x in extract(t, "FR")} == {("unknown", 2.64), ("final", 0.66)}
+    t = ("Subject to the Shareholders' decision on May 26, 2023, considering the first three interim dividends already decided "
+         "by the Board of Directors, the final ordinary dividend for the fiscal year 2022 will be €0.74 per share.")
+    assert [(x.kind, x.status, x.amount) for x in extract(t, "FR")] == [("final", "proposed", 0.74)]
+    hsbc = "The Board has announced a fourth interim dividend for 2023 of $0.31 per ordinary share, in lieu of a final dividend."
+    assert [x.kind for x in extract(hsbc, "UK")] == ["interim"]
+
+
+def test_fiscal_year_timetable():
+    # TotalEnergies' half-year report, as flattened from its HTML table (zero-width spaces and empty cells included)
+    t = ("The dividend for fiscal year 2021 was paid according to the following timetable: ​ | ​ | Dividend 2021 | | "
+         "First interim | | Second interim | | Third interim | | Final | Amount | ​ | € 0.66 | ​ | € 0.66 | ​ | € 0.66 | "
+         "​ | € 0.66 | Set date | ​ | April 28, 2021 | ​ | July 28, 2021 | ​ | October 27, 2021 | ​ | May 25, 2022 | "
+         "Ex-dividend date | ​ | September 21, 2021 | ​ | January 3, 2022 | ​ | March 22, 2022 | ​ | June 21, 2022 | "
+         "Payment date | ​ | October 1, 2021 | ​ | January 13, 2022 | ​ | April 1, 2022 | ​ | July 1, 2022 |")
+    got = [(x.kind, x.amount, x.ex_date, x.pay_date) for x in extract(t, "FR") if x.pay_date]
+    assert ("final", 0.66, "2022-06-21", "2022-07-01") in got
+    assert len([g for g in got if g[0] == "interim"]) == 3
+
+
+def test_final_announced_with_its_timetable():
+    t = ("Consequently, taking into account the three interim dividends of 0.74 €/share previously decided by the Board of "
+         "Directors, the final dividend for fiscal year 2023 will be 0.79 €/share.\nSubject to approval at the Shareholders'\n"
+         "Meeting, the final dividend will be detached and paid in cash, according to the following timetable:\n| | Shareholders "
+         "| ADS holders |\n| Ex-dividend date | June 19, 2024 | June 18, 2024 |\n| Payment date | July 1, 2024 | July 11, 2024 |")
+    got = [(x.kind, x.status, x.amount, x.ex_date, x.pay_date) for x in extract(t, "FR") if x.pay_date]
+    assert got == [("final", "proposed", 0.79, "2024-06-19", "2024-07-01")]
+
+
 def test_pence_yen_won():
     assert find_amounts("a final dividend of 5.5p per ordinary share")[0][1:3] == (0.055, "GBP")
     assert find_amounts("year-end dividend of 50 yen per share")[0][1:3] == (50.0, "JPY")
