@@ -112,3 +112,11 @@
 - Past dividends: a compact table (latest 8, "show all") instead of a card per dividend grouped by year.
 - Projections dated before the day they were made are no longer shown as next dividends (BP, Shell,
   Intel, and one Devon row); the page says why instead.
+
+## 2026-12-02: explorer first screen reordered (D-025)
+
+- Chart first, then the cut / suspension risk, then the forecast details.
+- An identifiers tile (ticker, name, FIGI, share-class FIGI, CIK) beside the latest dividend; the
+  dividend count moved to the past-dividends heading; "cancelled" shows only when there is one.
+- "Checks to look at" now jumps to a list of the flagged checks with their sources. Counting them
+  showed XBRL reconciliations counted twice (e.g. AAPL 4 → 3); fixed.

@@ -248,3 +248,15 @@ for a quarterly payer, and semi-annual and annual payers show their later foreca
   and in the scoreboard; fixing it at the source (not projecting from a stale base) is a model change.
 Past dividends became a compact table (latest 8, "show all"), one row per dividend, with the
 filing-by-filing history opening under the row.
+
+## D-025 The explorer's first screen: what a data person looks for first
+Order: who the company is and its latest dividend, then the chart (paid and forecast), then the
+cut / suspension risk, then the forecast details, then past dividends and the checks.
+- **Identifiers beside the latest dividend:** ticker, name, the OpenFIGI FIGI of the US-listed line
+  (for a foreign issuer, its depositary receipt) with its security type, the share-class FIGI, and the
+  SEC CIK, each linking to its registry. These are what a dataset is joined on.
+- **Tiles only when they carry information:** the dividend count moved to the "Past dividends"
+  heading; "cancelled" appears only for a company with a cancelled dividend; "checks to look at" links
+  to a list of the warning and failing checks on the same page (result, check, dividend, finding,
+  source; first 8, then "show all"), or says every check passes. XBRL reconciliations come back both
+  under their dividend and in the company's checks: each is counted once.
