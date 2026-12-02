@@ -57,6 +57,19 @@ CENTS_CURRENCY = {"DE": "EUR", "FR": "EUR"}
 # "dividend payments of $87 were declared") is never read as a per-share amount (D-031).
 _IMPLICIT_PER_SHARE_BEFORE = re.compile(r"\bdividend of\s*(?:US\s?)?$", re.I)
 _IMPLICIT_PER_SHARE_AFTER = re.compile(r"\s*,?\s*payable\b", re.I)
+# ... and a dividend proposed or declared as "a dividend of <amount>": "Board ... proposes annual dividend of EUR 3.56,
+# an increase of 6.9%" (Sanofi's results 6-K, Feb 2023: that year's only proposal in its filings, D-032). Totals stay
+# out through _BIG ("dividend of EUR 900 million") and the singular "dividend".
+_IMPLICIT_PER_SHARE_DECIDED = re.compile(r"\b(?:propos|recommend|declar)\w*\s+(?:an?\s+|the\s+|its\s+)?"
+                                         r"(?:annual\s+|ordinary\s+|final\s+|interim\s+|cash\s+)*dividend of\s*(?:US\s?)?$", re.I)
+# a figure given only for comparison: "EUR 0.45 per share, up from EUR 0.30 per share for 2022" (Deutsche Bank)
+_COMPARISON_BEFORE = re.compile(r"\b(?:up|down)\s+from\s*(?:US\s?)?$"
+                                # "compared to the dividend of EUR 3.22 per share for the year 2024" (TotalEnergies)
+                                r"|\bcompared\s+(?:with|to)\b(?:\s+(?:the|a|an|its|our|last|prior|previous|year's|dividend|of))*\s*(?:US\s?)?$"
+                                r"|\b(?:versus|vs\.?)\s*(?:US\s?)?$", re.I)
+# dividends already paid, listed as history: "after having paid a dividend of EUR 0.30 per share for 2022 and EUR 0.20
+# per share for 2021" (Deutsche Bank)
+_PAID_HISTORY_BEFORE = re.compile(r"\bhaving paid\b[^;]{0,90}$", re.I)   # within the sentence: "." would stop at "0.30"
 _PER_SHARE = re.compile(r"\bper\s+(?:\w+\s+){0,3}(share|ADS|ADR|American Depositary)", re.I)
 _BIG = re.compile(r"^\s*(?:million|billion|bn|m\b|trillion)", re.I)
 
@@ -66,7 +79,9 @@ STATUS_RULES = [  # first match wins, most specific first
                              r"|will not (?:be )?pa(?:y|id).{0,40}dividend|not to pay.{0,40}dividend|decision not to pay)", re.I)),
     ("suspended", re.compile(r"suspen(?:d|sion)\w*.{0,60}dividend|dividend.{0,60}suspen(?:d|sion)", re.I)),
     ("forecast", re.compile(r"\b(forecast|outlook|expects? to (?:pay|declare)|expects? that .{0,80}dividend.{0,60}will be|"
-                            r"guidance|plans? to pay|intends? to pay|projected)", re.I)),
+                            r"guidance|plans? to pay|intends? to pay|projected|"
+                            # "suggesting a dividend of EUR 1 per share in respect of FY 2025, payable in 2026" (Deutsche Bank)
+                            r"suggest\w*)", re.I)),
     # "shareholders approved the proposed dividend of EUR 3.92" (Sanofi) is the approval, not a proposal
     ("approved", re.compile(r"\bapproved\s+(?:the\s+)?(?:proposed|recommended)\b", re.I)),
     ("proposed", re.compile(r"\b(propos|recommend)", re.I)),
@@ -131,7 +146,14 @@ SPLIT_SENTENCE = re.compile(r"\bstock split\b|\bshare split\b|-for-(?:one|\d+)\b
 # and raised its quarterly dividend from $0.1925 to $0.205 per share beginning in May 2020". It restates a
 # dividend already declared (by the 8-K at the time); without its own dates it is a mention, not a declaration.
 PAST_RAISE = re.compile(r"\b(?:raised|increased)\b.{0,60}\bfrom\b.{0,30}\bto\b.{0,40}\b(?:beginning|starting|effective)\b"
-                        r"\s+(?:in|with)\b", re.I)
+                        r"\s+(?:in|with)\b"
+                        # the same told the other way round: "Beginning in the first quarter of 2025, we increased our
+                        # quarterly cash dividends from $0.50 to $0.525 per share" (META 10-K)
+                        r"|\b(?:beginning|starting|effective)\s+(?:in|with)\b.{0,60}\b(?:raised|increased)\b.{0,60}\bfrom\b.{0,30}\bto\b",
+                        re.I)
+
+# a reporting period's end: "for the year ended December 31, 2025", "the quarter ending March 31"
+_PERIOD_END = re.compile(r"\b(?:years?|quarters?|periods?|months|weeks)\s+end(?:ed|ing)\s*(?:on\s+)?$", re.I)
 
 ROLE_RULES = [
     ("ex_date", re.compile(r"ex[- ]?(?:dividend|date|distribution|rights)", re.I)),
@@ -252,7 +274,13 @@ def find_amounts(s: str, cents_currency: str = "USD") -> list[tuple[int, float, 
             if ps and ps.start() > 45:
                 ps = None
             if not ps and not (_IMPLICIT_PER_SHARE_AFTER.match(after)
-                               and _IMPLICIT_PER_SHARE_BEFORE.search(s[max(0, m.start() - 45): m.start()])):
+                               and _IMPLICIT_PER_SHARE_BEFORE.search(s[max(0, m.start() - 45): m.start()])) \
+                    and not (_IMPLICIT_PER_SHARE_DECIDED.search(s[max(0, m.start() - 80): m.start()])
+                             # not "EUR 3.22/share for fiscal year 2024": TotalEnergies' ANNUAL total of quarterly interims
+                             and not after.startswith("/")):
+                continue
+            if _COMPARISON_BEFORE.search(s[max(0, m.start() - 30): m.start()]) \
+                    or _PAID_HISTORY_BEFORE.search(s[max(0, m.start() - 120): m.start()]):
                 continue
             if re.match(r"\s*to\s+(?:US\s?)?[\$£€¥₩]?\s?\d", after):
                 continue  # "from $1.16 to $1.30 per share": the first figure is the old dividend
@@ -290,6 +318,8 @@ def _assign_roles(window: str) -> dict[str, str]:
     roles: dict[str, str] = {}
     for pos, iso in find_dates(window):
         before = window[max(0, pos - 90): pos]
+        if _PERIOD_END.search(before[-40:]):
+            continue   # "dividends ... paid were $5.32 billion for the year ended December 31, 2025" (META 10-K)
         best, best_pos = None, -1
         for role, rx in ROLE_RULES:
             for m in rx.finditer(before):

@@ -229,8 +229,8 @@ def test_xbrl_only_quarters_stay_separate(con, world):
 
 
 def test_xbrl_left_alone_by_a_reread_moves_to_its_quarter(con, world):
-    """AAPL 2020: a phantom event (read from a 10-K) also held the quarter's XBRL total. When the fixed rules drop
-    the phantom reading, the XBRL total moves to the real dividend of that quarter and the phantom is withdrawn."""
+    """AAPL 2020: a phantom event (read from a 10-K) once held the quarter's XBRL total. When the fixed rules drop the
+    phantom reading, the phantom is withdrawn and the XBRL total sits on the real dividend of that quarter."""
     iss = world.issuer()
     world.statement(iss, "2020-10-29", amount=0.205, pay="2020-11-12", record="2020-11-09")
     phantom = world.statement(iss, "2020-10-30", amount=0.205, pay="2020-08-28", record="2020-08-24")
@@ -239,11 +239,13 @@ def test_xbrl_left_alone_by_a_reread_moves_to_its_quarter(con, world):
     run(con, iss)
     reread(con, phantom, gone=True)
     tally = run(con, iss)
-    assert tally["withdrawn"] == 1 and tally["xbrl_rehomed"] == 1
+    # since D-032 the phantom (announced 30 Oct, record date 24 Aug) is placed by its record date, in the quarter
+    # before: the XBRL total went to the real November dividend from the start, so nothing has to move now
+    assert tally["withdrawn"] == 1 and "xbrl_rehomed" not in tally
     [e] = rows(con, "SELECT * FROM v_events")
     assert str(e["pay_date"]) == "2020-11-12"
     linked = rows(con, "SELECT event_id, change FROM event_versions WHERE statement_id=%s ORDER BY recorded_at", (x,))
-    assert [v["change"] for v in linked][-2:] == ["retracted", "xbrl_confirms"] and linked[-1]["event_id"] == e["event_id"]
+    assert [v["change"] for v in linked] == ["xbrl_confirms"] and linked[-1]["event_id"] == e["event_id"]
     assert run(con, iss) == {}     # repaired once; nothing to do on the next run
 
 
@@ -329,3 +331,45 @@ def test_a_later_declaration_does_not_date_an_earlier_xbrl_quarter(con, world):
     got = sorted((str(e["pay_date"]), str(e["first_seen"])) for e in rows(con, "SELECT * FROM v_events"))
     assert got == [("2025-06-16", "2025-04-24"), ("2025-12-15", "2025-10-29")]
     assert run(con, iss) == {}
+
+
+def test_an_xbrl_total_left_on_a_later_quarter_moves_back(con, world, monkeypatch):
+    """Production holds links made before D-031: Alphabet's Dec 2026 dividend kept Q1 2026's XBRL total, so it was
+    'first known' in April and the Q2 2026 reconciliation counted it twice. The repair moves the total to the dividend
+    declared in its own quarter (D-032)."""
+    iss = world.issuer()
+    xbrl(con, iss, "2026-01-01", "2026-03-31", 0.21, "2026-04-30")
+    run(con, iss)
+    world.statement(iss, "2026-10-29", amount=0.21, pay="2026-12-14", record="2026-12-07")
+    monkeypatch.setattr("fructus.matcher.in_quarter", lambda lo, hi, s: True)   # matching as before D-031
+    run(con, iss)
+    assert [str(e["first_seen"]) for e in rows(con, "SELECT * FROM v_events")] == ["2026-04-30"]   # the bug, reproduced
+    monkeypatch.undo()
+    world.statement(iss, "2026-02-04", amount=0.21, pay="2026-03-16", record="2026-03-09")   # Q1's own declaration
+    tally = run(con, iss)
+    assert tally["xbrl_rehomed"] == 1
+    got = sorted((str(e["pay_date"]), str(e["first_seen"])) for e in rows(con, "SELECT * FROM v_events"))
+    assert got == [("2026-03-16", "2026-02-04"), ("2026-12-14", "2026-10-29")]
+    assert run(con, iss) == {}
+
+
+def test_a_total_moved_back_to_an_event_it_left_counts_again(con, world):
+    """D-032: a reading counts unless its LAST version on the event is a retraction. Before, a total moved off an event
+    and later moved back counted nowhere (GE Q1 2019 and META Q4 2025 in production)."""
+    from fructus.matcher import in_force, out_of_force
+    vs = [{"statement_id": 7, "seq": 1, "change": "xbrl_confirms"}, {"statement_id": 7, "seq": 2, "change": "retracted"},
+          {"statement_id": 7, "seq": 3, "change": "xbrl_confirms"}, {"statement_id": 8, "seq": 4, "change": "new"},
+          {"statement_id": 8, "seq": 5, "change": "retracted"}]
+    assert out_of_force(vs) == {8}
+    assert [v["seq"] for v in in_force(vs)] == [3]   # one version per reading: the latest link
+
+
+def test_a_report_of_the_payment_settles_a_proposal(con, world):
+    """Sanofi 2023: the board's proposal (Feb) and, after the AGM, a report that the dividend was paid on 1 June. Once the
+    proposal was read, the event stayed 'proposed' with a pay date in the past (D-032)."""
+    iss = world.issuer()
+    world.statement(iss, "2023-02-03", amount=3.56, status="proposed")
+    world.statement(iss, "2023-06-02", amount=3.56, pay="2023-06-01", status="mention")
+    run(con, iss)
+    [e] = rows(con, "SELECT * FROM v_events")
+    assert (e["status"], str(e["pay_date"]), str(e["first_seen"])) == ("paid", "2023-06-01", "2023-02-03")

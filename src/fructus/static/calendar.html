@@ -87,7 +87,7 @@ function load() {
       const iso = `${month}-${pad(d)}`, dow = (startDow + d - 1) % 7;
       h += `<div class="day ${dow >= 5 ? "wknd" : ""} ${iso === todayIso ? "today" : ""}"><div class="n">${d}</div>` +
         (byDay[iso] || []).map((i) => `<a class="it ${i.what} ${i.status} ${i.derived ? "derived" : ""}" href="/company/${i.ticker}"
-            style="border-left-color:${kindColor(i.kind)}" title="${esc(i.name)} · ${i.kind} ${money(i.amount, i.currency)} · ${i.status} · ${i.what}${i.derived ? " (derived)" : ""}${i.window ? " · window " + i.window : ""}">
+            style="border-left-color:${kindColor(i.kind)}" title="${esc(i.name)} · ${kindLabel(i.kind)} ${money(i.amount, i.currency)} · ${i.status} · ${i.what}${i.derived ? " (derived)" : ""}${i.window ? " · window " + i.window : ""}">
             <span class="w">${i.what === "announced" ? "ann" : i.what === "projected" ? "proj" : i.what}</span> <b>${i.ticker}</b> <span class="a">${money(i.amount, i.currency)}</span></a>`).join("") + `</div>`;
     }
     const tail = (7 - ((startDow + days) % 7)) % 7;

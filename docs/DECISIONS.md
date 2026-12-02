@@ -438,3 +438,36 @@ A walk of the live pages after D-030 found three more things a visitor would rea
   event it left ends up in force nowhere (two such orphans already exist: GE Q1 2019, META Q4 2025). A repair rule
   tried in rehearsal moved META's totals round in circles for four runs. It needs `in_force` to respect the order of
   versions, a change to the fold, and is parked with that analysis.
+
+## D-032 A retraction ends a link only until a later one; one rule for which quarter a dividend belongs to
+D-031 left three things open; tracing them led to two rules in the matcher and a handful in the extractor.
+- **Order-aware retractions** (`out_of_force`; SQL: `r.seq > v.seq`; migration 006 for `v_events`). A reading counts
+  on an event unless its LAST version there is a retraction. Until now any retraction was final, so an XBRL total moved
+  off an event and later moved back counted nowhere (two such orphans in production: GE Q1 2019, META Q4 2025).
+  `active_event` already worked this way; `in_force`, `fold`, the views and the API queries now agree with it. A
+  reviewer's rejection stays final for a different reason: a statement is matched once (match_log), so nothing
+  re-links it. `in_force` returns one version per reading (its latest link). Stored events are a cache of the fold,
+  so `match` now refolds them and writes only real differences (`resync`).
+- **One placement rule** (`place`): a dividend belongs to the quarter it was announced in, unless it became known
+  only after its record or pay date (a later report's dividend table: META), when that date places it. `quarter_events`
+  (an XBRL total looking for its dividend) and `in_quarter` (a declaration looking for an XBRL-only event) both use it.
+  Before, the first used "first known", which META's late tables and events created from XBRL totals both got wrong,
+  and the XBRL repair and match_xbrl undid each other on every run. The repair now also moves a total only if
+  matching would place it elsewhere, so it cannot cycle.
+- **XBRL repair**: an event created from one quarter's total and then dated by text about another quarter gives its
+  totals back (Alphabet's Dec 2026 dividend held Q1 2026's total: "announced 30 Apr 2026", a failed reconciliation).
+- **Extractor**: a reporting period's end ("for the year ended December 31, 2025") is never a dividend date (META's
+  past raise became a phantom 31 Dec dividend; TotalEnergies' FY2025 final had been set aside with that date and is
+  now an event, paid 2 Jul 2026); "Beginning in ..., we increased ... from X to Y" is a past raise; figures given for
+  comparison ("up from", "compared to the dividend of") or as history ("after having paid a dividend of ...") are not
+  proposals (Deutsche Bank's 2023 dividend showed EUR 0.30, the 2022 figure; it is EUR 0.45); "suggesting a dividend"
+  is guidance; "proposes [annual] dividend of EUR 3.56" is a per-share proposal (Sanofi's five annual proposals, so
+  each dividend is now first seen when proposed, not at the AGM), but not "EUR 3.22/share for fiscal year 2024",
+  TotalEnergies' annual total of its interims.
+- **Fold**: a later report of the payment settles a proposal (Sanofi 2023 stayed "proposed" with a past pay date).
+- **Risk**: "ECB" is a regulator. **Pages**: a kind the filing doesn't state shows as "dividend", not "unknown".
+- **Rehearsed** on a copy of production (`migrate reextract match compare checks predict`, then `match` again: no
+  changes): 0 orphaned XBRL totals (was 2); Alphabet, META reconciliation failures gone (2 old ones remain: Costco
+  2017, GE 2024); 1 event created (TotalEnergies' final); risk unchanged; backtest n=497, median 0.89%.
+- **Still open**: TotalEnergies' annual total (EUR 3.40 for 2025, the sum of its four interims) still shows as a
+  proposed dividend of its own; it needs a rule for annual totals of interim payers.

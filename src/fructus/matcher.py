@@ -235,6 +235,18 @@ class Issuer:
         e["versions"].append(s | {"event_id": e["event_id"], "seq": seq, "change": change, "linked_by": linked_by})
         self.refold(e)
 
+    def resync(self) -> int:
+        """Refold every event and write the ones whose stored state differs. Stored events are a cache of `fold`; when
+        the fold's rules change (D-032: a re-linked reading counts again), events nothing new touches would otherwise
+        keep the old answer. Writes only real differences, so a normal run changes nothing."""
+        n = 0
+        for e in list(self.events.values()):
+            st = fold(e["versions"], self.market)
+            if st is not None and any(str(st[c]) != str(e[c]) for c in EVENT_COLS):   # withdrawals: sweep_superseded
+                self.refold(e)
+                n += 1
+        return n
+
     def refold(self, e: dict) -> None:
         st = fold(e["versions"], self.market)
         if st is None:
@@ -480,8 +492,8 @@ class Issuer:
             return "ignored"
         inq = self.quarter_events(s)
         if inq:
-            total = sum(e["amount"] or 0 for e in inq)
-            e = sorted(inq, key=lambda e: e["first_known_at"])[-1]
+            total = sum(e["amount"] or 0 for e in inq if not xbrl_only(e)) or sum(e["amount"] or 0 for e in inq)
+            e = self.xbrl_target(s)
             change = "xbrl_confirms" if abs(total - s["amount"]) < 0.006 else "xbrl_differs"
             self.link(e, s, change, "xbrl_quarter", 1.0)
             self.record(s, "linked", "xbrl_quarter", 1.0, e["event_id"], quarter_total=total)
@@ -491,9 +503,9 @@ class Issuer:
         return "created"
 
     def quarter_events(self, s: dict) -> list[dict]:
-        """The events an XBRL quarter total describes: those declared (first known) inside the quarter, or, for an event
-        known only after the quarter ended (a row of a 10-Q's dividend table: META), one whose record date is inside it.
-        An XBRL-only event belongs only to its own period."""
+        """The events an XBRL quarter total describes: those placed inside the quarter (see `place`: announced in it, or,
+        for a dividend known only after its record or pay date, such as a row of META's 10-Q dividend table, recorded
+        or paid in it). An XBRL-only event belongs only to its own period."""
         hi = plus(s["period_end"], 5)
         out = []
         for e in self.events.values():
@@ -503,10 +515,18 @@ class Issuer:
                 if (s["period_start"], s["period_end"]) in xbrl_periods(e):
                     out.append(e)
                 continue
-            known = e["first_known_at"][:10]
-            if s["period_start"] <= known <= hi or (known > hi and e["record_date"] and s["period_start"] <= e["record_date"] <= s["period_end"]):
+            if s["period_start"] <= event_place(e) <= hi:
                 out.append(e)
         return out
+
+    def xbrl_target(self, s: dict) -> dict | None:
+        """The event match_xbrl links an XBRL quarter total to: a text-described event of its quarter if there is one
+        (the latest known), else an XBRL-only event of that period; None = it would make a new one (or ignore a zero)."""
+        if not s["amount"] or s["amount"] <= 0:
+            return None
+        inq = self.quarter_events(s)
+        text = [e for e in inq if not xbrl_only(e)]
+        return sorted(text or inq, key=lambda e: e["first_known_at"])[-1] if inq else None
 
     @staticmethod
     def in_xbrl_quarter(e: dict, s: dict) -> bool:
@@ -588,8 +608,18 @@ class Issuer:
                 # the quarter's dividend is now known from text (e.g. a 10-Q dividend table): the total belongs there
                 if not bad and len(xs) == len(live) and any(not xbrl_only(o) for o in self.quarter_events(xs[0]) if o is not e):
                     bad = xs
+                # born from one quarter's XBRL total, then dated by text about another quarter entirely (announced,
+                # recorded and paid outside it). Before D-031 a later declaration could fill an XBRL-only event of an
+                # earlier quarter: Alphabet's Dec 2026 dividend held Q1 2026's total, so it claimed to be known in April
+                # and the Q2 reconciliation counted it twice. The totals go back to their own quarter's dividend (D-032).
+                text = [v for v in live if v["method"] != "xbrl"]
+                if text and own[0] and not any(in_quarter(str(own[0]), str(own[1]), t) for t in text):
+                    bad = xs
             else:
                 bad = [v for v in xs if not v["amount"]]
+            # only a total that matching would place elsewhere moves; otherwise the repair and match_xbrl would undo each
+            # other on every run (they did for META before D-032 gave both one placement rule)
+            bad = [v for v in bad if not v["amount"] or self.xbrl_target(v) is not e]
             for v in bad:
                 self.link(e, v, "retracted", "xbrl_rehome", None)
                 moved.append(v)
@@ -605,10 +635,26 @@ class Issuer:
 
 # ============================================================================ the fold
 
+def out_of_force(versions: list[dict]) -> set[int]:
+    """Readings that no longer count on this event: superseded by a newer extractor, or whose LAST version here is a
+    retraction. Order matters (D-032): a reading moved off an event and later moved back (an XBRL total re-homed
+    to the quarter it belongs to) counts again, as `active_event` already assumed. Until D-032 any retraction
+    was final, and a total moved back ended up in force nowhere (GE Q1 2019, META Q4 2025). A reviewer's rejection
+    stays final for another reason: a statement is matched once (match_log), so nothing re-links it."""
+    last: dict[int, str] = {}
+    for v in sorted(versions, key=lambda v: v["seq"]):
+        last[v["statement_id"]] = v["change"]
+    return {sid for sid, ch in last.items() if ch == "retracted"} | {v["statement_id"] for v in versions if v.get("superseded_at")}
+
+
 def in_force(versions: list[dict]) -> list[dict]:
-    """The versions that count: not retracted on this event, not superseded by a newer extractor (as in `fold`)."""
-    out = {v["statement_id"] for v in versions if v["change"] == "retracted" or v.get("superseded_at")}
-    return [v for v in versions if v["statement_id"] not in out and v["change"] != "restated_for_split"]
+    """The versions that count: in force on this event (see out_of_force), not a split restatement."""
+    out = out_of_force(versions)
+    latest: dict[int, dict] = {}   # one version per reading: its latest link (a reading re-linked here has two)
+    for v in sorted(versions, key=lambda v: v["seq"]):
+        if v["statement_id"] not in out and v["change"] not in ("restated_for_split", "retracted"):
+            latest[v["statement_id"]] = v
+    return sorted(latest.values(), key=lambda v: v["seq"])
 
 
 def xbrl_only(e: dict) -> bool:
@@ -616,11 +662,27 @@ def xbrl_only(e: dict) -> bool:
     return bool(live) and all(v["method"] == "xbrl" for v in live)
 
 
+def place(known: str, record: str | None, pay: str | None) -> str:
+    """The date that puts a dividend in a fiscal quarter, for matching it to that quarter's XBRL total (which counts
+    dividends DECLARED in the quarter): when it was announced, unless it only became known after its record (or pay)
+    date, as in a later report's dividend table (META), where that date is the best evidence of its quarter (D-032)."""
+    anchor = str(record or pay or "")[:10] or None
+    known = str(known)[:10]
+    return anchor if anchor and anchor < known else known
+
+
+def event_place(e: dict) -> str:
+    """`place` for an event, from its earliest TEXT reading: an event first created from an XBRL total carries that
+    filing's date as first_known_at, which says nothing about when the dividend was declared."""
+    text = [v for v in in_force(e["versions"]) if v["method"] != "xbrl"]
+    known = min((str(v["kdate"]) for v in text), default=str(e["first_known_at"])[:10])
+    return place(known, e["record_date"], e["pay_date"])
+
+
 def in_quarter(lo: str, hi: str, s: dict) -> bool:
-    """Is reading s about the quarter lo..hi? Announced inside it (+5 days for a filing made just after the quarter
-    closes), or its record date inside it (a dividend table in a later 10-Q: META). The test `quarter_events` uses."""
-    rec = str(s["record_date"]) if s.get("record_date") else None
-    return lo <= str(s["kdate"])[:10] <= plus(hi, 5) or bool(rec and lo <= rec <= hi)
+    """Is reading s about the quarter lo..hi (+5 days for a filing made just after the quarter closes)? The test
+    `quarter_events` uses, from the reading's side."""
+    return lo <= place(s["kdate"], s.get("record_date"), s.get("pay_date")) <= plus(hi, 5)
 
 
 def xbrl_periods(e: dict) -> set[tuple]:
@@ -632,9 +694,8 @@ def fold(versions: list[dict], market: str) -> dict | None:
     not retracted by a reviewer and not superseded by a newer extractor version (D-023). Split
     restatements are skipped; XBRL totals only count when nothing else describes the event.
     None = nothing in force (the event is withdrawn)."""
-    retracted = {v["statement_id"] for v in versions if v["change"] == "retracted"}
-    retracted |= {v["statement_id"] for v in versions if v.get("superseded_at")}
-    vs = [v for v in versions if v["statement_id"] not in retracted and v["change"] != "restated_for_split"]
+    retracted = out_of_force(versions)
+    vs = [v for v in versions if v["statement_id"] not in retracted and v["change"] not in ("restated_for_split", "retracted")]
     if any(v["method"] != "xbrl" for v in vs):
         vs = [v for v in vs if v["method"] != "xbrl"]
     vs.sort(key=lambda v: (v["known_at"], v["statement_id"]))
@@ -663,6 +724,10 @@ def fold(versions: list[dict], market: str) -> dict | None:
             ev["status"] = "declared"
         elif s["status"] == "proposed" and ev["status"] in ("company_forecast", "proposed"):
             ev["status"] = "proposed"
+        elif s["status"] == "mention" and s["pay_date"] and ev["status"] in ("company_forecast", "proposed"):
+            # a later report of the payment ("Distribution of a cash dividend of EUR 3.56 per share, with payment as of
+            # June 1st, 2023": Sanofi's AGM results) settles the proposal, as it did when such a report came first (D-032)
+            ev["status"] = "declared"
     ev["ex_date_derived"] = False
     if not ev["ex_date"] and ev["record_date"]:
         ev["ex_date"], ev["ex_date_derived"] = derive_ex(market, ev["record_date"]), True
@@ -758,6 +823,8 @@ def match_issuer(con, issuer: dict, run_id: int | None, log=print) -> dict:
         outcome = iss.match(s)
         tally[outcome] = tally.get(outcome, 0) + 1
     iss.sweep_superseded()
+    if resynced := iss.resync():
+        tally["resynced"] = resynced
     moved = iss.repair_xbrl_links()
     merged = iss.merge_duplicates()
     if merged:

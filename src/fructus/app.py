@@ -91,7 +91,7 @@ def filing_detail(accession: str) -> dict:
                                   CASE s.status WHEN 'company_forecast' THEN 'forecast' ELSE s.status END AS status,
                                   (SELECT v.event_id FROM event_versions v WHERE v.statement_id = s.statement_id AND v.change <> 'retracted'
                                      AND NOT EXISTS (SELECT 1 FROM event_versions r WHERE r.event_id=v.event_id AND r.statement_id=v.statement_id
-                                                     AND r.change='retracted') LIMIT 1) AS event_id,
+                                                     AND r.change='retracted' AND r.seq > v.seq) LIMIT 1) AS event_id,
                                   m.outcome AS match_outcome, m.rule AS match_rule
                            FROM statements s LEFT JOIN match_log m USING (statement_id)
                            WHERE s.accession=%s ORDER BY s.method, s.superseded_at NULLS FIRST, s.ordinal""", (accession,))
@@ -467,9 +467,12 @@ def _as_of(e: dict, as_of: str, market: str) -> dict | None:
         return e
     status, amount = None, None
     e["ex_date"] = e["record_date"] = e["pay_date"] = None
-    retracted = {v["statement_id"] for v in vs if v["change_type"] == "retracted"}
+    last = {}   # a reading counts unless its last version on this event is a retraction (order-aware, D-032)
+    for v in sorted(vs, key=lambda v: v["seq"]):
+        last[v["statement_id"]] = v["change_type"]
+    retracted = {sid for sid, ch in last.items() if ch == "retracted"}
     for v in vs:  # replay in knowledge-time order
-        if v["statement_id"] in retracted or v["change_type"] == "restated_for_split":
+        if v["statement_id"] in retracted or v["change_type"] in ("restated_for_split", "retracted"):
             continue
         if v["method"] == "xbrl" and len(vs) > 1:
             continue  # a quarterly total confirming the text, not a new fact about this event

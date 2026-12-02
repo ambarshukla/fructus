@@ -132,7 +132,7 @@ def load_events(con, c: dict) -> list[dict]:
                         FROM v_versions v JOIN statements s USING (statement_id) JOIN events e USING (event_id)
                         WHERE e.issuer_id=%s AND s.superseded_at IS NULL AND v.change_type NOT IN ('retracted', 'restated_for_split')
                           AND NOT EXISTS (SELECT 1 FROM event_versions r WHERE r.event_id=v.event_id
-                                          AND r.statement_id=v.statement_id AND r.change='retracted')
+                                          AND r.statement_id=v.statement_id AND r.change='retracted' AND r.seq > v.seq)
                         ORDER BY v.event_id, v.seq""", (c["issuer_id"],))
     by = {}
     for v in vers:
@@ -565,7 +565,7 @@ RISK_LEXICON = [  # (signal, weight, pattern); the sentence must mention a divid
     ("reduce", 3, re.compile(r"\b(reduc\w*|lower\w*|cut|rebas\w*|re-bas\w*|reset)\b.{0,30}dividend|dividend.{0,30}\b(reduc\w*|cut|rebas\w*|reset)\b", re.I)),
     ("review_policy", 2, re.compile(r"review\w*.{0,30}dividend (policy|level)|reassess\w*.{0,30}dividend|dividend policy.{0,40}review", re.I)),
     ("preserve_capital", 2, re.compile(r"(preserv|conserv|protect)\w* (cash|capital|liquidity|the balance sheet)", re.I)),
-    ("regulator", 1, re.compile(r"\b(regulator\w*|PRA|Prudential Regulation|supervis\w*(?!\s+board)|Federal Reserve|central bank)\b", re.I)),
+    ("regulator", 1, re.compile(r"\b(regulator\w*|PRA|Prudential Regulation|supervis\w*(?!\s+board)|Federal Reserve|central bank|ECB)\b", re.I)),
     ("raise", -1, re.compile(r"\b(rais\w*|increas\w*|grow\w*)\b.{0,30}dividend|progressive dividend|consecutive year", re.I)),
 ]
 BOILERPLATE = re.compile(r"no assurance|cannot assure|can be no|may not (?:be able to )?(?:pay|declare)|risk factors|forward-looking|"
