@@ -375,9 +375,9 @@ def list_companies() -> list[dict]:
         review = {r["issuer_id"]: r["n"] for r in rows(con, """SELECT issuer_id, COUNT(*) AS n FROM review_items r WHERE superseded_at IS NULL
                                                              AND NOT EXISTS (SELECT 1 FROM review_decisions d WHERE d.review_id=r.review_id) GROUP BY 1""")}
         latest = {}
-        for r in rows(con, """SELECT ticker, amount, currency, kind, pay_date FROM v_events WHERE amount IS NOT NULL
-                              AND dividend_type IN ('regular','variable') AND status IN ('paid','declared')
-                              ORDER BY COALESCE(pay_date, record_date, first_seen)"""):   # undated (XBRL-only) by when first seen
+        for r in rows(con, """SELECT ticker, amount, currency, kind, pay_date, quarter_end FROM v_events WHERE amount IS NOT NULL
+                              AND dividend_type IN ('regular','variable','unknown') AND status IN ('paid','declared')
+                              ORDER BY COALESCE(pay_date, record_date, quarter_end, first_seen)"""):   # undated (XBRL-only) by its quarter
             latest[r["ticker"]] = r
     out = []
     for c in cos:
@@ -442,7 +442,7 @@ def company_detail(ticker: str, as_of: str | None = None) -> dict:
                               "method": p["method"], "status": p["action"], "amount": None, "quote": p["quote"], "accession": p["accession"],
                               "form": p["form"], "url": p["url"], "title": p["title"], "kind": "policy"})
         x["n_versions"] = len(x["versions"])
-    evs = sorted(evs + list(policies.values()), key=lambda e: e["ex_date"] or e["pay_date"] or e["record_date"] or e["first_seen"])
+    evs = sorted(evs + list(policies.values()), key=lambda e: e["ex_date"] or e["pay_date"] or e["record_date"] or e.get("quarter_end") or e["first_seen"])
     if as_of:
         evs = [x for x in (_as_of(e, as_of, c["market"]) for e in evs) if x]
     return {"company": c, "market": markets()[c["market"]], "events": evs,

@@ -38,7 +38,7 @@ def run_checks(con=None, tickers: list[str] | None = None, log=print) -> int:
 
 
 def issuer_checks(con, c: dict) -> list[tuple]:
-    evs = rows(con, "SELECT * FROM v_events WHERE issuer_id=%s ORDER BY COALESCE(ex_date, pay_date, first_seen)", (c["issuer_id"],))
+    evs = rows(con, "SELECT * FROM v_events WHERE issuer_id=%s ORDER BY COALESCE(ex_date, pay_date, quarter_end, first_seen)", (c["issuer_id"],))
     out, prev = [], None
     for e in evs:
         dd = [x for x in (e["ex_date"], e["record_date"], e["pay_date"]) if x]

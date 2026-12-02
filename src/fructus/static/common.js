@@ -9,6 +9,17 @@ function formLabel(form, title) {
   return !t || bare === (form || "").toUpperCase() ? (form || "") : `${form} · ${t}`;
 }
 
+// A company's filings are scanned only inside its configured windows (some were chosen for one story, e.g. the
+// 2020 dividend cuts). When the last window closed more than a year ago, "nothing since" is a fact about our scope,
+// not about the company: pages say what was scanned instead.
+function scanScope(windows) {
+  if (!windows || !windows.length) return null;
+  const end = windows.map((w) => String(w[1])).sort().pop(), start = windows.map((w) => String(w[0])).sort()[0];
+  const ym = (s) => new Date(s + "T00:00:00Z").toLocaleDateString(undefined, { month: "short", year: "numeric", timeZone: "UTC" });
+  const closed = (Date.now() - new Date(end + "T00:00:00Z")) / 864e5 > 365;
+  return { start, end, closed, label: `${ym(start)} – ${ym(end)}` };
+}
+
 const CCY = { USD: "$", GBP: "£", EUR: "€", JPY: "¥", KRW: "₩" };
 function money(amount, ccy) {
   if (amount == null) return "—";

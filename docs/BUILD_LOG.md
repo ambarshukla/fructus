@@ -152,3 +152,14 @@
 - After the deploy: a company the latest prediction run no longer projects (Boeing, once its preferred-stock rows
   were withdrawn) showed the previous day's projections as "next dividends". Projections now count as current
   only when they come from the latest projection day; a company with no dividend at all says so.
+
+## 2026-12-02 (late): basics audit of every company (D-028)
+
+- A read-only audit of all 27 companies (per-year counts vs cadence and XBRL quarters, dated share, duplicates,
+  staleness, risk quotes). Findings: press-release-only issuers have XBRL amounts but no dates (GE, AT&T, 3M,
+  Walgreens); XBRL comparatives sat a year late; AT&T's risk "high" came from Series A preferred boilerplate;
+  scan windows closed in 2020-21 were shown as "none since".
+- Fixes: `v_events.quarter_end` (migration 005) orders and labels XBRL quarter totals; preferred/debt sentences out
+  of the risk lexicon; scope stated where a scan window closed; non-US "unknown"-type dividends count as latest.
+  Rehearsed on the production copy: AT&T now 4 dividends a year = 4 XBRL quarters (2022-25), no duplicates, risk
+  low; risk backtest false positives 79 -> 73.

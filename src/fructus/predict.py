@@ -573,7 +573,10 @@ BOILERPLATE = re.compile(r"no assurance|cannot assure|can be no|may not (?:be ab
 SHARE_CANCEL = re.compile(r"(share|stock)s?\b.{0,60}cancel|cancel\w*.{0,30}(shares|stock)|buy-?back|repurchase|treasury", re.I)
 # employee-award plumbing, not the shareholders' dividend: "... ending on the date that such RSU vests or is cancelled
 # ('Dividend Equivalents')" (a GE 10-Q, 2026) scored GE's risk as elevated
-NOT_SHAREHOLDER = re.compile(r"dividend equivalent|\bRSUs?\b|restricted stock|performance (?:share|stock) units?|stock options?", re.I)
+NOT_SHAREHOLDER = re.compile(r"dividend equivalent|\bRSUs?\b|restricted stock|performance (?:share|stock) units?|stock options?|"
+                             # preferred stock and debt terms: "We will not pay interest ... on any dividend payment that
+                             # may be in arrears on the Series A" (AT&T 10-K boilerplate) scored AT&T's risk as high
+                             r"prefer(?:red|ence)\b|\bSeries [A-Z]\b|\barrears\b|\bnotes? due\b|debentures?", re.I)
 
 
 def lexicon_version() -> str:
