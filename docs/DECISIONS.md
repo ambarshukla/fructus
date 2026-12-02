@@ -388,3 +388,26 @@ as what it rejects.
   GE 31 → 32, TotalEnergies 14 → 17, Shinhan 8 → 13, Sanofi 4 → 5 with its 3 duplicates gone. The backtest's
   median error moved 0.81% → 0.94% because 37 more forecasts are now scored in the hardest markets (Shinhan 30 → 54,
   TotalEnergies 27 → 38); no US company's score changed.
+
+## D-030 What a visitor would read as a bug: risk false alarms, empty charts, unexplained pages
+A walk of all 27 company pages through the live API flagged what a visitor would take for a bug, whatever the data
+underneath: a risk rating built on boilerplate, a table of dividends above an empty chart, a page with no dividend
+and no reason.
+- **Risk lexicon** (`sentence_signals`, now testable on its own): hypotheticals and conditions ("could undertake
+  other measures ... such as reducing or not declaring future dividends", "the amount of dividends may be reduced
+  or limited if ..."), cash-flow narrative ("dividend payments further reduced cash"), a stock dividend creating a
+  share class, employee awards ("share units ... suspension, forfeiture, or clawback") and German governance
+  ("Supervisory Board" is not a regulator) no longer count. Five companies had shown "elevated" on such sentences
+  (Disney, Meta, 3M, Deutsche Bank, KB); rehearsed, only Boeing (a real suspension) stays elevated, and the risk backtest's false positives fell 71 -> 64 with true positives unchanged. Tests also assert that real warnings (a suspension, a cancellation at the
+  regulator's request, a decided cut) still count.
+- **Undated quarter totals are plotted** at the end of the quarter they cover, with their own hollow-square marker
+  and legend entry (AT&T, 3M, Walgreens, GE, Meta). A table of dividends above an empty chart read as a bug.
+- **A company scanned for one episode** (BP, Shell: Jan 2020 - Mar 2021) gets a chart framed on its own data, marked
+  "filings scanned ... only", instead of an empty recent window. An empty chart says why: nothing dated at all
+  (SAP's proposals) is not "nothing in this window".
+- **"What we read for this company"** on every explorer page: the filing types read, the scan window, how many
+  dividends were found and how many are dated, and, where the SEC filings don't carry something, a one-sentence
+  `coverage_note` written in companies.yaml from the reconciliation (press-release issuers, German AGM results,
+  tables not read yet). An empty or sparse page now explains itself.
+- **"No projection"** for a history of undated quarter totals says the real reason (no past pay or record dates to
+  project from), not "no full recent year".

@@ -565,24 +565,42 @@ RISK_LEXICON = [  # (signal, weight, pattern); the sentence must mention a divid
     ("reduce", 3, re.compile(r"\b(reduc\w*|lower\w*|cut|rebas\w*|re-bas\w*|reset)\b.{0,30}dividend|dividend.{0,30}\b(reduc\w*|cut|rebas\w*|reset)\b", re.I)),
     ("review_policy", 2, re.compile(r"review\w*.{0,30}dividend (policy|level)|reassess\w*.{0,30}dividend|dividend policy.{0,40}review", re.I)),
     ("preserve_capital", 2, re.compile(r"(preserv|conserv|protect)\w* (cash|capital|liquidity|the balance sheet)", re.I)),
-    ("regulator", 1, re.compile(r"\b(regulator\w*|PRA|Prudential Regulation|supervis\w*|Federal Reserve|central bank)\b", re.I)),
+    ("regulator", 1, re.compile(r"\b(regulator\w*|PRA|Prudential Regulation|supervis\w*(?!\s+board)|Federal Reserve|central bank)\b", re.I)),
     ("raise", -1, re.compile(r"\b(rais\w*|increas\w*|grow\w*)\b.{0,30}dividend|progressive dividend|consecutive year", re.I)),
 ]
 BOILERPLATE = re.compile(r"no assurance|cannot assure|can be no|may not (?:be able to )?(?:pay|declare)|risk factors|forward-looking|"
-                         r"could (?:reduce|suspend)|may (?:reduce|suspend|change)|there can be|subject to the discretion", re.I)
+                         r"could (?:reduce|suspend)|may (?:reduce|suspend|change)|there can be|subject to the discretion|"
+                         # hypotheticals and conditions (D-030): "could undertake other measures ... such as ... reducing or not
+                         # declaring future dividends" (Disney 10-K), "the amount of dividends may be reduced or limited if the
+                         # capital ratios ..." (KB)
+                         r"\b(?:could|may|might)\b[^.]{0,160}\b(?:reduc\w*|not declaring|suspend\w*|cut\w*)\b|"
+                         r"\bmay be (?:reduced|limited|suspended|cancelled|canceled|cut)\b|"
+                         # cash-flow narrative: "$0.8 billion in dividend payments further reduced cash" (3M)
+                         r"reduced (?:our )?cash|cash (?:was )?reduced", re.I)
 SHARE_CANCEL = re.compile(r"(share|stock)s?\b.{0,60}cancel|cancel\w*.{0,30}(shares|stock)|buy-?back|repurchase|treasury", re.I)
 # employee-award plumbing, not the shareholders' dividend: "... ending on the date that such RSU vests or is cancelled
 # ('Dividend Equivalents')" (a GE 10-Q, 2026) scored GE's risk as elevated
 NOT_SHAREHOLDER = re.compile(r"dividend equivalent|\bRSUs?\b|restricted stock|performance (?:share|stock) units?|stock options?|"
                              # preferred stock and debt terms: "We will not pay interest ... on any dividend payment that
                              # may be in arrears on the Series A" (AT&T 10-K boilerplate) scored AT&T's risk as high
-                             r"prefer(?:red|ence)\b|\bSeries [A-Z]\b|\barrears\b|\bnotes? due\b|debentures?", re.I)
+                             r"prefer(?:red|ence)\b|\bSeries [A-Z]\b|\barrears\b|\bnotes? due\b|debentures?|"
+                             # a stock dividend creating a share class (Meta's Class C), employee awards in other words
+                             # ("share units ... suspension, forfeiture, or clawback": Deutsche Bank), award agreements
+                             r"\bstock dividend\b|share units?|forfeiture|clawback|\bParticipant\b", re.I)
 
 
 def lexicon_version() -> str:
     import hashlib
     src = repr([(n, w, rx.pattern) for n, w, rx in RISK_LEXICON]) + BOILERPLATE.pattern + SHARE_CANCEL.pattern + NOT_SHAREHOLDER.pattern
     return "risk@" + hashlib.sha256(src.encode()).hexdigest()[:10]
+
+
+def sentence_signals(s: str) -> list[str]:
+    """The risk signals one sentence carries: it must be about the shareholders' dividend, not boilerplate, a
+    hypothetical, employee awards or preferred stock."""
+    if len(s) > 700 or "dividend" not in s.lower() or BOILERPLATE.search(s) or NOT_SHAREHOLDER.search(s):
+        return []
+    return [sig for sig, _, rx in RISK_LEXICON if rx.search(s) and not (sig in ("cancel", "suspend") and SHARE_CANCEL.search(s))]
 
 
 def build_signals(con, run_id: int | None = None, log=print) -> int:
@@ -596,14 +614,8 @@ def build_signals(con, run_id: int | None = None, log=print) -> int:
         text, _ = sec.filing_text(f["cik"], f["accession"])
         found: dict[str, str] = {}
         for s in split_sentences(text):
-            if len(s) > 700 or "dividend" not in s.lower() or BOILERPLATE.search(s) or NOT_SHAREHOLDER.search(s):
-                continue
-            for sig, w, rx in RISK_LEXICON:
-                if sig in found or not rx.search(s):
-                    continue
-                if sig in ("cancel", "suspend") and SHARE_CANCEL.search(s):
-                    continue
-                found[sig] = s[:400]
+            for sig in sentence_signals(s):
+                found.setdefault(sig, s[:400])
         for sig, q in found.items():
             w = next(w for name, w, _ in RISK_LEXICON if name == sig)
             con.execute("INSERT INTO risk_signals (accession, signal, lexicon_version, weight, quote) VALUES (%s,%s,%s,%s,%s) "
