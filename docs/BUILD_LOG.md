@@ -120,3 +120,5 @@
   dividend count moved to the past-dividends heading; "cancelled" shows only when there is one.
 - "Checks to look at" now jumps to a list of the flagged checks with their sources. Counting them
   showed XBRL reconciliations counted twice (e.g. AAPL 4 → 3); fixed.
+- Fix: the share-class FIGI linked to openfigi.com/id/<figi>, which is 404 for share-class FIGIs (OpenFIGI
+  has pages for listing-level FIGIs only). Now plain text; all 26 listing-FIGI links checked: 200.
