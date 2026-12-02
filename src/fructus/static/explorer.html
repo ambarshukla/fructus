@@ -244,13 +244,14 @@ function renderDetail(d) {
 
 // Who the company is, in the identifiers a data team would join on. The FIGI is OpenFIGI's id for the
 // US-listed line (for a foreign issuer, its depositary receipt); the CIK is the SEC's id for the filer.
+// Only the listing FIGI links out: openfigi.com/id/<figi> answers 404 for share-class FIGIs.
 function idTile(c) {
   const figi = (id, label) => id ? `<a class="mono" href="https://www.openfigi.com/id/${id}" target="_blank" rel="noopener" title="${label} on OpenFIGI">${id}</a>` : `<span class="muted" title="not mapped on OpenFIGI (no longer listed)">—</span>`;
   return `<div class="tile ids"><dl>
     <dt>Ticker</dt><dd class="mono"><b>${c.ticker}</b></dd>
     <dt>Company</dt><dd>${esc(c.name)}</dd>
     <dt>FIGI</dt><dd>${figi(c.figi, "the listing's FIGI")}${c.security_type ? ` <span class="muted">· ${esc(c.security_type)}</span>` : ""}</dd>
-    <dt>Share class</dt><dd>${figi(c.share_class_figi, "the share-class FIGI")}</dd>
+    <dt>Share class</dt><dd>${c.share_class_figi ? `<span class="mono" title="share-class FIGI: OpenFIGI publishes pages for listing-level FIGIs only">${c.share_class_figi}</span>` : `<span class="muted">—</span>`}</dd>
     <dt>SEC CIK</dt><dd class="mono"><a href="https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=${c.cik}" target="_blank" rel="noopener">${c.cik}</a></dd>
   </dl></div>`;
 }
