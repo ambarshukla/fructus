@@ -44,3 +44,4 @@ def test_a_buyback_approval_is_not_a_regulator_restriction():
     assert "regulator" not in sentence_signals("Net profit of € 2.6 billion after regulatory deductions for future common share dividends.")
     # a regulator asking for restraint still counts
     assert "regulator" in sentence_signals("The European Central Bank recommended that banks refrain from paying dividends until further notice.")
+    assert "regulator" in sentence_signals("The ECB recommended that banks refrain from paying dividends until further notice.")

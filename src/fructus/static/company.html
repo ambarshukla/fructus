@@ -137,7 +137,7 @@ function drawCalendar() {
         const firm = !["cancelled", "forecast", "proposed"].includes(e.status);
         if (firm && e.amount != null) { if (ccy && ccy !== e.currency) mixed = true; ccy = ccy || e.currency; total += amountOf(e); }
         const d = e.pay_date ? `pay ${+e.pay_date.slice(8)}` : e.record_date ? `rec ${+e.record_date.slice(8)}` : `ex ${+e.ex_date.slice(8)}`;
-        const tip = `${e.kind} ${money(e.amount, e.currency)} · ${e.status} · announced ${e.first_seen} · ex ${e.ex_date ?? "—"} · record ${e.record_date ?? "—"} · pay ${e.pay_date ?? "—"}`;
+        const tip = `${kindLabel(e.kind)} ${money(e.amount, e.currency)} · ${e.status} · announced ${e.first_seen} · ex ${e.ex_date ?? "—"} · record ${e.record_date ?? "—"} · pay ${e.pay_date ?? "—"}`;
         return `<div class="chip ${e.status} ${e.pay_date ? "" : "nopay"} ${e.id === selected ? "sel" : ""}" data-id="${e.id}" style="border-left-color:${kindColor(e.kind)}" title="${esc(tip)}">
           <b>${money(amountOf(e), e.currency)}</b>${e.kind === "special" ? " <span class='k'>special</span>" : ""}<br><span class="d">${d}${e.status === "cancelled" ? " · ✕ cancelled" : e.status === "proposed" || e.status === "forecast" ? " · " + e.status : ""}</span></div>`;
       }).join("") + `</td>`;
@@ -246,7 +246,7 @@ function drawChart() {
       tip.style.display = "block";
       tip.style.left = Math.min(ev.clientX - r.left + 14, r.width - 300) + "px";
       tip.style.top = (ev.clientY - r.top + 14) + "px";
-      tip.innerHTML = `<b>${e.kind} · ${money(e.amount, e.currency)}</b> <span class="pill ${e.status}">${e.status}</span><br>
+      tip.innerHTML = `<b>${kindLabel(e.kind)} · ${money(e.amount, e.currency)}</b> <span class="pill ${e.status}">${e.status}</span><br>
         announced ${e.first_seen}<br>ex ${e.ex_date ?? "—"}${e.ex_date_derived ? " (derived)" : ""} · record ${e.record_date ?? "—"} · pay ${e.pay_date ?? "—"}<br>
         <span class="muted">${e.versions.length} version(s). Click for history.</span>`;
     };
@@ -261,7 +261,7 @@ function drawTable() {
   $("#events tbody").innerHTML = evs.map((e) => {
     const flags = e.checks.filter((k) => k.result === "fail" || k.result === "warn").length;
     return `<tr class="ev ${e.id === selected ? "sel" : ""}" data-id="${e.id}">
-      <td><span class="dot" style="background:${e.kind === "policy" ? "var(--critical)" : kindColor(e.kind)}"></span>${e.kind}</td>
+      <td><span class="dot" style="background:${e.kind === "policy" ? "var(--critical)" : kindColor(e.kind)}"></span>${kindLabel(e.kind)}</td>
       <td><span class="pill ${e.status}">${e.status}</span></td>
       <td class="num">${money(e.amount, e.currency)}${e.unit === "per_ads" ? " /ADS" : ""}</td>
       <td class="mono ${e.ex_date_derived ? "derived" : ""}" title="${e.ex_date_derived ? "derived from the market rule" : "stated in a filing"}">${e.ex_date ?? ""}</td>
@@ -282,7 +282,7 @@ function showDetail(id) {
       <a href="/filing/${v.accession}#s${v.statement_id}"><b>view source</b></a> · <span class="muted">${esc(v.title || v.form)}</span>
       · <a href="${v.url}" target="_blank" rel="noopener">SEC ↗</a></li>`).join("");
   const checks = e.checks.map((k) => `<div class="check"><span class="r ${k.result}">${k.result}</span>${k.check_name.replace(/_/g, " ")}: <span class="muted">${esc(k.detail)}</span></div>`).join("") || `<span class="muted">No checks apply.</span>`;
-  $("#detail").innerHTML = `<div style="font-size:16px;font-weight:650">${e.kind} ${money(e.amount, e.currency)}
+  $("#detail").innerHTML = `<div style="font-size:16px;font-weight:650">${kindLabel(e.kind)} ${money(e.amount, e.currency)}
       <span class="pill ${e.status}">${e.status}</span></div>
     <div class="muted mono" style="margin:4px 0 10px">ex ${e.ex_date ?? "—"}${e.ex_date_derived ? " (derived from market rule)" : ""} · record ${e.record_date ?? "—"} · pay ${e.pay_date ?? "—"}
       ${e.split_adj_amount != null && Math.abs(e.split_adj_amount - e.amount) > 1e-9 ? `<br>split-adjusted: ${money(e.split_adj_amount, e.currency)}` : ""}</div>

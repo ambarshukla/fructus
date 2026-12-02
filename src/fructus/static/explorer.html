@@ -196,7 +196,7 @@ function renderDetail(d) {
     <div style="text-align:right"><a href="/company/${c.ticker}"><b>Full analysis →</b></a><br>
       <span class="muted" style="font-size:12px">as-known-on replay, calendar, checks, forecasts</span></div></div>
     <div class="tiles">
-      ${latest ? `<div class="tile"><div class="v">${money(latest.amount, latest.currency)}</div><div class="k">latest ${latest.kind}${latest.pay_date ? " · " + fmtD(latest.pay_date) : ""}</div></div>`
+      ${latest ? `<div class="tile"><div class="v">${money(latest.amount, latest.currency)}</div><div class="k">latest ${kindLabel(latest.kind)}${latest.pay_date ? " · " + fmtD(latest.pay_date) : ""}</div></div>`
         : `<div class="tile"><div class="v" style="font-size:15px">none found</div><div class="k">${evs.some((e) => e.status === "forecast")
             ? "no declared dividend read from these filings yet, only the company's forecasts" : "no declared dividend in the filings scanned"}</div></div>`}
       ${idTile(c)}
@@ -414,7 +414,7 @@ function histRow(e, i) {
     row = `<tr class="${more}">${firstCell}${dt(e.ex_date, e.ex_date_derived ? `<span class="muted" title="derived from the market's settlement rule">*</span>` : "")}
       ${dt(e.record_date)}${dt(e.pay_date)}
       <td class="amt ${e.status === "cancelled" ? "cx" : ""}"${adj}>${money(e.amount, e.currency)}${adj ? "<sup>†</sup>" : ""}</td>
-      <td><span class="dot" style="background:${kindColor(e.kind)}"></span>${e.kind}</td>
+      <td><span class="dot" style="background:${kindColor(e.kind)}"></span>${kindLabel(e.kind)}</td>
       <td><span class="pill ${e.status}">${e.status}</span>${xOnly ? ` <span class="muted" title="from the issuer's XBRL data: no dates">XBRL</span>` : ""}</td>
       <td>${sources}</td></tr>`;
   }
@@ -593,7 +593,7 @@ function drawMini() {
     }
     const e = all.find((y) => y.id === +g.dataset.id);
     const adj = amt(e) !== e.amount ? `<br><span class="muted">${money(e.amount, e.currency)} as filed, before the split</span>` : "";
-    g.onmousemove = (ev) => show(ev, `<b>${e.kind} ${money(amt(e), e.currency)}</b> <span class="pill ${e.status}">${e.status}</span>${adj}
+    g.onmousemove = (ev) => show(ev, `<b>${kindLabel(e.kind)} ${money(amt(e), e.currency)}</b> <span class="pill ${e.status}">${e.status}</span>${adj}
       <br>${undatedQ(e) ? `quarter total to ${fmtD(e.quarter_end)} (issuer's XBRL)<br><span class="muted">no ex / record / pay dates in its SEC filings</span>`
         : `paid ${e.pay_date ?? "—"} · record ${e.record_date ?? "—"}`}<br><span class="muted">click to open its source</span>`);
     if (e.versions.length) g.onclick = () => (location.href = `/filing/${e.versions[0].accession}#s${e.versions[0].statement_id}`);

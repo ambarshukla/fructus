@@ -197,3 +197,14 @@
 - Five rehearsals on copies of production; the shipped version's result is identical to the second, and a second
   `match` changes nothing. A broader XBRL repair was tried and backed out (see D-031).
 - Production sequence for this change: `reextract match compare checks predict`.
+
+## 2026-12-02 (night): order-aware retractions, one quarter rule, comparison figures (D-032)
+
+- D-031 deployed to production first: data steps identical to the rehearsal (4 created, 6 withdrawn, n=495).
+- Matcher: retractions end a link only until a later link (migration 006); one `place` rule for which quarter a
+  dividend belongs to; the XBRL repair moves only what matching would place elsewhere; `resync` refolds stored events.
+- Extractor: period ends are not dividend dates; past raises told "Beginning in ..."; comparison and history figures;
+  "suggesting" is guidance; "proposes annual dividend of EUR X" is per share (not TotalEnergies' "/share" totals).
+- Reading-level diff of old vs new rules over all 1,601 filings: 27 readings change, each checked by hand.
+- Rehearsed on a copy of production twice more after the last rule changes; a second `match` changes nothing.
+- Production sequence for this change: `migrate reextract match compare checks predict` (the script migrates first).

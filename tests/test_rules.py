@@ -307,3 +307,44 @@ def test_dividend_of_amount_payable_without_per_share():
     # totals stay out: no "dividend of <amount> payable" shape
     assert find_amounts("Dividend payments to stockholders were $1.2 billion, payable quarterly.") == []
     assert find_amounts("Dividends of $87 were declared on the preferred stock, payable on March 1.") == []
+
+
+def test_comparison_and_history_figures_are_not_proposals():
+    """Deutsche Bank (6-Ks, 2024): the old figures in a proposal sentence were read as proposals of their own and piled
+    onto one undated event, which then showed EUR 0.30 'declared' for 2023 (the proposal was EUR 0.45)."""
+    s = one("The bank plans to recommend 2023 dividends of € 900 million, or € 0.45 per share, up from € 0.30 per share "
+            "for 2022, at its Annual General Meeting in May 2024.", "DE")
+    assert (s.amount, s.status) == (0.45, "proposed")
+    s = one("For the financial year 2023, the Management Board intends to propose to the Annual General Meeting a dividend "
+            "of € 0.45 per share, after having paid a dividend of € 0.30 per share for 2022 and € 0.20 per share for 2021.", "DE")
+    assert s.amount == 0.45
+    # "suggesting" a future dividend is guidance, not a declaration, even with "payable" in it
+    s = one("He further expressed that there is scope to extend the objective, suggesting a dividend of € 1 per share in "
+            "respect of FY 2025, payable in 2026.", "DE")
+    assert s.status == "forecast"
+
+
+def test_a_proposed_annual_dividend_without_per_share():
+    """Sanofi's results 6-K (Feb 2023) is the year's only proposal in its filings, and it has no "per share"."""
+    s = one("• Board held on February 2, proposes annual dividend of €3.56, an increase of 6.9% Progress on Corporate "
+            "Social Responsibility strategy in Q4", "FR")
+    assert (s.amount, s.currency, s.status) == (3.56, "EUR", "proposed")
+    assert find_amounts("The bank proposes a dividend of € 900 million at its AGM.") == []
+
+
+def test_a_fiscal_year_end_is_not_a_pay_date():
+    """META 10-K (2026): "Beginning in the first quarter of 2025, we increased our quarterly cash dividends from $0.50 to
+    $0.525 per share" borrowed 31 Dec 2025, the year end in the next sentence, as a pay date: a phantom Q4 dividend."""
+    out = [x for x in extract("Beginning in the first quarter of 2025, we increased our quarterly cash dividends from $0.50 to "
+                              "$0.525 per share of Class A and Class B common stock. Total dividends and dividend equivalents paid "
+                              "were $5.32 billion for the year ended December 31, 2025.") if x.status != "mention"]
+    assert out == []
+    s = one("The Board declared a dividend of $0.25 per share, payable on March 10, 2025 to holders of record on "
+            "February 20, 2025, the quarter ended on December 31, 2024 having been a record.")
+    assert (s.pay_date, s.record_date) == ("2025-03-10", "2025-02-20")
+    # TotalEnergies' annual total of its quarterly interims is not a dividend of its own
+    assert find_amounts("TotalEnergies proposes a dividend of €3.22/share for fiscal year 2024, a 7% increase") == []
+    s = one("You are proposed to set and approve the distribution of an ordinary dividend for the year ended December 31, "
+            "2025, of €3.40 per share, representing an increase of 5.6% compared to the dividend of €3.22 per share for "
+            "the year 2024.", "FR")
+    assert s.amount == 3.40
