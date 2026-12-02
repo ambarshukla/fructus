@@ -146,3 +146,88 @@ def test_preferred_redemption_terms_are_not_a_dividend():
             "in whole or in part, from time to time, on any dividend payment date on or after January 21, 2021, at a redemption "
             "price equal to $1,000 per share, plus any declared and unpaid dividends, without accumulation of any undeclared dividends.")
     assert extract(text, "US") == []
+
+
+def test_past_raise_in_annual_report_is_not_a_declaration():
+    """AAPL 2020 10-K: a raise told as history, followed by the stock-split sentence. v2 read it as a
+    $0.205 dividend paid 28 Aug 2020 (the split date), a phantom event."""
+    text = ("In April 2020, the Company announced an increase to its current share repurchase program authorization from "
+            "$175 billion to $225 billion and raised its quarterly dividend from $0.1925 to $0.205 per share beginning in May 2020. "
+            "During 2020, the Company repurchased $72.5 billion of its common stock and paid dividends and dividend equivalents "
+            "of $14.1 billion.\nOn August 28, 2020, the Company effected a four-for-one stock split to shareholders of record as "
+            "of August 24, 2020.")
+    assert [s for s in extract(text) if s.status != "mention"] == []
+
+
+def test_dates_are_not_taken_from_a_split_sentence():
+    out = extract("The Board declared a quarterly dividend of $0.50 per share. "
+                  "On August 28, 2020, the Company effected a four-for-one stock split to shareholders of record as of August 24, 2020.")
+    assert all(s.record_date is None and s.pay_date is None for s in out)
+
+
+def test_a_raise_with_its_own_dates_is_still_declared():
+    s = one("The Board raised the quarterly dividend from $1.16 to $1.30 per share, payable March 1, 2025 to shareholders "
+            "of record on February 1, 2025.")
+    assert (s.amount, s.status, s.pay_date) == (1.30, "declared", "2025-03-01")
+
+
+def test_preferred_dividend_named_in_the_previous_sentence():
+    """Boeing 10-Q: the $15.00 is per mandatory convertible preferred share; Boeing's common dividend is suspended."""
+    text = ("Dividends paid on Mandatory convertible preferred stock were $ 259 and $ 86 for the nine and three months ended "
+            "September 30, 2026. In August 2026, dividends of $ 87 were declared to holders of record as of October 1, 2026, "
+            "representing $ 15.00 per share, and were paid in cash on October 15, 2026.")
+    assert extract(text) == []
+    s = one("Our preferred stock dividends were unchanged. The Board declared a quarterly dividend of $0.50 per share of "
+            "common stock, payable March 1, 2025 to holders of record on February 1, 2025.")
+    assert s.amount == 0.5
+
+
+def test_annual_level_and_par_value_are_not_dividends():
+    """AT&T 2022 ("annual dividend level of $1.11") and 3M 2024 ("par value $0.01 per share")."""
+    assert extract("On February 1, 2022, we announced that our Board of Directors approved an expected annual dividend level "
+                   "of $1.11 per common share, following the close of the transaction.") == []
+    assert extract("3M completed the separation through the pro rata distribution of 80.1% of the issued and outstanding shares "
+                   "of common stock, par value $0.01 per share, of Solventum, payable on April 1, 2024.") == []
+    assert extract("AT&T Board Approves Expected Post-Close Annual Dividend of $1.11 per share.") == []
+    s = one("The General Meeting approved the accounts for fiscal year 2025 and decided on the distribution of an ordinary annual "
+            "dividend of € 4.12 per share.", "FR")
+    assert (s.amount, s.status) == (4.12, "approved")
+    s = one("The Board declared a quarterly dividend of $0.2775 per share, payable February 1, 2023 to holders of record on "
+            "January 10, 2023.")
+    assert s.amount == 0.2775
+
+
+def test_misreads_from_the_review_queue_2_dec():
+    """Open review items on 2 Dec that were extractor misreads, not judgement calls for a person."""
+    s = one("On May 18, 2026, our Board of Directors approved an increase to our quarterly dividend from $0.01 per share "
+            "to $0.25 per share and an additional $80.0 billion to our share repurchase authorization, without expiration.")
+    assert s.amount == 0.25
+    for text, market in [
+        ("(6.3% retired) Treasury shares cancellation Cash dividend 0.76 0.76* 1.52 1.82 1.06 0.76 FY23 FY24 FY25", "KR"),
+        ("Mid-term dividend policy (2020); and announced treasury stock buyback and cancellation plan (2024) Advanced "
+         "Quarterly Dividend Payout Policy Introduced", "KR"),
+        ("Key milestones included: the cancellation of the scrip dividend and start of the share buyback programme.", "UK"),
+        ("The global economic conditions have required decisive action, including the suspension of the share buyback "
+         "programme and rebasing of the dividend.", "UK"),
+    ]:
+        assert [x for x in extract(text, market) if x.status in ("cancelled", "suspended")] == [], text
+
+
+def test_more_misreads_from_the_rehearsal():
+    """NVDA's headline raise dated by "record revenue for the quarter ended"; boilerplate "may be suspended";
+    POSCO's "Buyback & Cancellation of Treasury Shares" slide text."""
+    text = ("NVIDIA announces $80.0 billion additional share repurchase authorization and increases its quarterly cash "
+            "dividend from $0.01 per share to $0.25 per share\nSANTA CLARA, Calif.—May 20, 2026― NVIDIA today reported "
+            "record revenue for the first quarter ended April 26, 2026, of $81.6 billion.")
+    assert all(s.record_date is None and s.pay_date is None for s in extract(text))
+    for text, market in [
+        ("The dividend access mechanism may be suspended or terminated at any time by the Company's Directors.", "UK"),
+        ("2020 ~ 2022 Mid-term Dividend Policy/ Buyback & Cancellation of Treasury Shares Performance-linked dividend policy", "KR"),
+        ("Mid-term dividend policy (2020); and announced treasury stock buyback and cancellation plan (2024) Advanced Quarterly "
+         "Dividend Payout Policy Introduced (Oct. 15) Progress (2023-2025) 44.7% 2020 ~ 2022 Mid-term Dividend Policy/ Buyback & "
+         "Cancellation of Treasury Shares Performance-linked dividend policy/ Treasury shares buyback (KRW1 tril.) & cancellation "
+         "(3%) 2023 2nd Mid-term dividend Policy Released", "KR"),
+    ]:
+        assert [x for x in extract(text, market) if x.status in ("cancelled", "suspended")] == [], text
+    s = one("The dividend is payable on March 1, 2025 to shareholders of record on February 1, 2025, of $0.50 per share.")
+    assert s.record_date == "2025-02-01"

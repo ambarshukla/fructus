@@ -82,14 +82,16 @@ Promise.all([api("/api/forecasts"), api("/api/companies")]).then(([f, cos]) => {
   // self-assessment, generated from the numbers so it can't flatter itself
   const A = [];
   const tm = Object.fromEntries(s.timing.map((x) => [x.market, x]));
-  for (const m of s.chosen_by_market) {
+  // the US first: it has the most forecasts and is the market the method was built on
+  const byMarket = [...s.chosen_by_market].sort((a, b) => (b.market === "US") - (a.market === "US"));
+  for (const m of byMarket) {
     const t = tm[m.market];
     const verdict = m.median_ape <= 0.01 ? "good" : m.median_ape <= 0.05 ? "mixed" : "poor";
     let line = `<b>${MARKET_NAME[m.market]}</b> (${m.n} forecasts): amounts <span class="grade ${grade(m.median_ape, 0.01, 0.05)}">${verdict}</span>, median error ${P(m.median_ape, 2)}, ${P(m.within_1pct, 0)} within 1%`;
     if (t) line += `; timing median ${t.median_abs_days} days off, ${P(t.within_window, 0)} inside the window`;
     if (m.range_coverage != null) line += `; ranges cover ${P(m.range_coverage, 0)} (${m.range_coverage < 0.7 ? "too narrow" : m.range_coverage > 0.9 ? "too wide" : "about right"})`;
     if (m.best_model && m.best_median_ape != null && m.best_median_ape < m.median_ape * 0.8)
-      line += `. <span style="color:var(--warning)">The rule's pick is beaten by "${MODEL[m.best_model]}" (${P(m.best_median_ape, 2)}): a candidate change.</span>`;
+      line += `. <span style="color:var(--warning)">The rule's pick is beaten by "${MODEL[m.best_model]}" (${P(m.best_median_ape, 2)}): a candidate change</span>`;
     A.push(line + ".");
   }
   if (tm.KR && s.chosen_by_market.find((m) => m.market === "KR")?.median_ape > 0.1)

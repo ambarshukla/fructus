@@ -164,6 +164,13 @@ api(`/api/filings/${acc}`).then((d) => {
     if (m) p.scrollTop = Math.max(0, m.offsetTop - p.offsetTop - 70);
   });
   if (target) setTimeout(() => document.getElementById("s" + target)?.scrollIntoView({ block: "start" }), 50);
+}).catch((err) => {
+  // an unknown accession (a mistyped or stale link): say so instead of leaving empty boxes
+  document.querySelector("main").innerHTML = `<h1>Filing not found</h1>
+    <div class="card">No filing <span class="mono">${esc(acc)}</span> is on record here${String(err.message) === "404" ? "" : ` (error ${esc(err.message)})`}.
+    Accession numbers look like <span class="mono">0000320193-24-000123</span>.
+    <p style="margin-bottom:0"><a href="/">← back to the explorer</a></p></div><div id="foot"></div>`;
+  $("#foot").innerHTML = FOOTER;
 });
 
 function loadText() {

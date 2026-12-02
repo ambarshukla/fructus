@@ -79,11 +79,40 @@ SHARE_CANCEL = re.compile(r"cancel\w*\s+(?:of\s+)?(?:\w+\s+){0,3}(?:shares?|stoc
 # ("share cancellation and dividends" lists two things: the words in between may not include and / or)
 DIRECT_DIVIDEND_CANCEL = re.compile(r"cancel\w*\s+(?:the\s+|its\s+|our\s+)?(?:(?!and\b|or\b)[\w-]+\s+){0,5}dividend"
                                     r"|dividends?\b[^.]{0,60}\b(?:was|were|has been|have been|is|be|being)\s+(?:cancel|withdrawn)", re.I)
-SCRIP_PROGRAMME = re.compile(r"scrip dividend (?:programme|program|scheme|alternative)|scrip programme", re.I)
+SCRIP_PROGRAMME = re.compile(r"scrip dividend (?:programme|program|scheme|alternative)|scrip programme|"
+                             r"cancel\w*\s+(?:of\s+)?(?:the\s+|its\s+|our\s+)?scrip dividend", re.I)
+# Phrases where cancel / suspend applies to shares or a buyback, not to a dividend. They are blanked out before
+# the status is classified, so a dividend mentioned in the same sentence (or slide fragment) is not "cancelled":
+# "Treasury shares cancellation Cash dividend 0.76" (POSCO slides), "suspension of the share buyback programme
+# and rebasing of the dividend" (Shell 2020).
+NOT_DIVIDEND_ACTION = re.compile(r"\b(?:treasury\s+)?(?:shares?|stocks?|buy-?backs?)(?:\s+(?:and|&))?\s+cancel\w*"
+                                 r"|\bcancel\w*\s+of\s+(?:treasury\s+)?(?:shares|stock)\b"
+                                 r"|\bbuy-?backs?\b.{0,30}?(?:and|&)\s+cancel\w*"   # "buyback (KRW 1 tril.) & cancellation"
+                                 # modal boilerplate: "the dividend access mechanism may be suspended or terminated at any time"
+                                 r"|\b(?:may|could|might)\s+(?:be\s+)?(?:suspend|cancel|terminat|withdr[ae]w)\w*"
+                                 r"|\bsuspen\w*\s+of\s+(?:the\s+|its\s+|our\s+)?(?:share\s+)?(?:buy-?back|repurchase)\w*"
+                                 r"(?:\s+program(?:me)?)?", re.I)
+
+# A sentence that only says "dividends of $87 were declared ... representing $15.00 per share" can belong to a
+# preferred stock named in the sentence before it (Boeing's mandatory convertible preferred). Unless the
+# sentence itself says common / ordinary shares, a preferred-stock subject just before it wins.
+PREFERRED_SUBJECT = re.compile(r"prefer(?:ence|red)\s+(?:share|stock)", re.I)
+COMMON_SUBJECT = re.compile(r"\b(common|ordinary)\s+(?:share|stock)", re.I)
+# Sentences about a share split or a spin-off distribution carry dates that are not a cash dividend's:
+# "effected a four-for-one stock split to shareholders of record as of August 24, 2020". The date
+# look-ahead stops at them (AAPL's 2020 10-K turned a raise into a phantom 28 Aug 2020 dividend).
+SPLIT_SENTENCE = re.compile(r"\bstock split\b|\bshare split\b|-for-(?:one|\d+)\b|\bsplit\b.{0,40}\beffect", re.I)
+# A past raise told as history in an annual or quarterly report: "In April 2020, the Company announced ...
+# and raised its quarterly dividend from $0.1925 to $0.205 per share beginning in May 2020". It restates a
+# dividend already declared (by the 8-K at the time); without its own dates it is a mention, not a declaration.
+PAST_RAISE = re.compile(r"\b(?:raised|increased)\b.{0,60}\bfrom\b.{0,30}\bto\b.{0,40}\b(?:beginning|starting|effective)\b"
+                        r"\s+(?:in|with)\b", re.I)
 
 ROLE_RULES = [
     ("ex_date", re.compile(r"ex[- ]?(?:dividend|date|distribution|rights)", re.I)),
-    ("record_date", re.compile(r"\brecord\b|\bregister(?:ed)?\b|entitlement", re.I)),
+    # "record" as in a record date, not "record revenue for the quarter ended April 26" (NVDA 2026 press release)
+    ("record_date", re.compile(r"\brecord\b(?!\s+(?:revenues?|highs?|levels?|quarter\w*|years?|annual|earnings|results|sales|"
+                               r"profits?|data|growth|performance|free|cash flow|backlog|orders|margins?))|\bregister(?:ed)?\b|entitlement", re.I)),
     ("pay_date", re.compile(r"\b(payable|paid|payment|pay|distributed|distribution date)\b", re.I)),
 ]
 
@@ -196,6 +225,16 @@ def find_amounts(s: str) -> list[tuple[int, float, str, str]]:
                 continue
             if re.match(r"\s*to\s+(?:US\s?)?[\$£€¥₩]?\s?\d", after):
                 continue  # "from $1.16 to $1.30 per share": the first figure is the old dividend
+            if re.match(r"\s*per\s+(?:\w+\s+){0,3}?share\s+to\s+(?:US\s?)?[\$£€¥₩]\s?\d", after, re.I):
+                continue  # "from $0.01 per share to $0.25 per share" (NVDA 2026): the same, with "per share" twice
+            before = s[max(0, m.start() - 45): m.start()]
+            if re.search(r"par value\W*(?:of\s+)?$", before, re.I):
+                continue  # "common stock, par value $0.01 per share" (3M's Solventum spin-off read as a $0.01 dividend)
+            if re.search(r"(?:\bannual(?:i[sz]ed)? dividend (?:level|rate)|\bexpect\w*[\w -]{0,20}annual dividend)(?: of)?\s*(?:US\s?)?$",
+                         before, re.I):
+                # "an expected annual dividend level of $1.11 per share" is a year's total, not one payment (AT&T 2022).
+                # A plain "annual dividend of EUR 4.12" is kept: annual payers (Sanofi, SAP) declare exactly that.
+                continue
             # "$1.30 per share, $5.20 on an annualized basis": the phrase belongs to the NEXT amount, so only
             # look at the text up to where another amount starts (regression found by the forecast backtest)
             tail = re.split(r"[\$£€¥₩]|\b\d+(?:\.\d+)?\s?(?:cents|pence|p)\b", after[ps.end(): ps.end() + 40])[0]
@@ -266,8 +305,11 @@ def extract(text: str, market: str = "US") -> list[Statement]:
             continue
         if NOISE.search(s):
             continue
+        if not COMMON_SUBJECT.search(s) and any(PREFERRED_SUBJECT.search(p) for p in sents[max(0, i - 3): i]):
+            continue  # the subject is a preferred stock named just before
+        past_raise = bool(PAST_RAISE.search(s))
         amounts = [a for a in find_amounts(s) if a[3] == "per_share"]  # per-ADS amounts restate the same dividend
-        status = classify(STATUS_RULES, s, "mention")
+        status = classify(STATUS_RULES, NOT_DIVIDEND_ACTION.sub(" ", s), "mention")
         if status == "cancelled" and (SCRIP_PROGRAMME.search(s) or (SHARE_CANCEL.search(s) and not DIRECT_DIVIDEND_CANCEL.search(s))):
             # ending a scrip programme, or cancelling bought-back shares, is not cancelling a dividend
             status = "mention"
@@ -286,11 +328,13 @@ def extract(text: str, market: str = "US") -> list[Statement]:
         # look ahead up to two sentences for dates, but stop at one that has its own amount
         follow = []
         for nxt in sents[i + 1: i + 3]:
-            if find_amounts(nxt) or len(nxt) > 600:
+            if find_amounts(nxt) or len(nxt) > 600 or SPLIT_SENTENCE.search(nxt):
                 break
             follow.append(nxt)
         window = " ".join([s, *follow])
         roles = _assign_roles(window)
+        if past_raise and not _assign_roles(s):
+            status, roles = "mention", {}   # history: the dates nearby belong to something else
         multi = len(amounts) > 1
         for pos, amount, ccy, unit in amounts:
             # with several amounts in one sentence, classify the kind from the text nearest each amount
@@ -300,7 +344,7 @@ def extract(text: str, market: str = "US") -> list[Statement]:
                            quote=s[:600], **({} if multi and len(roles) < 2 else roles))
             n_dates = sum(1 for d in (st.ex_date, st.record_date, st.pay_date) if d)
             st.confidence = round(min(1.0, 0.3 + 0.2 * n_dates + (0.1 if status != "mention" else 0)), 2)
-            if status == "mention" and n_dates >= 2:
+            if status == "mention" and n_dates >= 2 and not past_raise:
                 st.status = "declared"   # "payable on X to holders of record Y" is a declaration
             key = (st.kind, st.amount, st.currency, st.pay_date, st.record_date, st.status)
             if key in seen:

@@ -124,7 +124,13 @@ def _xbrl_recon(con, c: dict) -> list[tuple]:
         regular = round(sum(e["amount"] for e in evs if e["dividend_type"] != "special"), 4)
         eid = evs[0]["id"] if evs else None
         detail = f"quarter {start}..{end}: filings say {total} declared, XBRL (first filed {f['filed']}) says {f['value']}"
-        if abs(total - f["value"]) < 0.006:
+        if not evs:
+            # no declaration read from filing text this quarter (the issuer announced it somewhere we don't scan,
+            # e.g. a press release not furnished on 8-K): a coverage note, not a disagreement. The XBRL total
+            # stands in as an XBRL-only event, without dates.
+            out.append((None, "xbrl_recon", "info", f"quarter {start}..{end}: no declaration found in the filings scanned; "
+                                                    f"XBRL (first filed {f['filed']}) says {f['value']} and is used instead"))
+        elif abs(total - f["value"]) < 0.006:
             out.append((eid, "xbrl_recon", "pass", detail))
         elif regular != total and abs(regular - f["value"]) < 0.006:
             out.append((eid, "xbrl_recon", "pass", detail + " (issuer's tag excludes the special dividend)"))

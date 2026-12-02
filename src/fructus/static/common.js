@@ -3,6 +3,12 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const api = (path) => fetch(path).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); });
 
+// "6-K" + its title, without repeating the form: many titles are just "FORM 6-K" or "6-K"
+function formLabel(form, title) {
+  const t = (title || "").trim(), bare = t.toUpperCase().replace(/^FORM\s+/, "");
+  return !t || bare === (form || "").toUpperCase() ? (form || "") : `${form} · ${t}`;
+}
+
 const CCY = { USD: "$", GBP: "£", EUR: "€", JPY: "¥", KRW: "₩" };
 function money(amount, ccy) {
   if (amount == null) return "—";

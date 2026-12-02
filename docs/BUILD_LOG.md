@@ -125,3 +125,27 @@
 - Home-market listings and FIGI levels (D-026): the 14 ADR issuers' ordinary shares mapped on OpenFIGI
   (14/14 unique); WBA mapped with `includeUnlistedEquities` (27/27 now); rate limits from the response
   headers; the identifiers tile shows one column per listing with listing, composite and share-class FIGIs.
+
+## 2026-12-02: data-quality bugs in extraction and XBRL matching (D-027)
+
+- Phantom and misread dividends removed at the extractor: AAPL 28 Aug 2020 (a past raise dated by the
+  split sentence), Boeing's preferred-stock $15.00 shown as a common dividend, AT&T's $1.11 annual level,
+  3M's $0.01 par value.
+- XBRL-only quarters no longer chain together; zero facts link nowhere; earlier wrong links repaired in
+  place, append-only. Rehearsed on a copy of production (reextract match compare checks predict): 10 events
+  withdrawn (the AAPL phantom, Boeing's 8 preferred rows, 3M's par value), 43 XBRL readings moved, flagged
+  checks GE 38 → 10, T 24 → 3, MMM 16 → 1, META 10 → 2, BA 8 → 0, AAPL 3 → 0; open review items 22 → 17;
+  chosen-model median error 0.89% → 0.81%; risk precision 36% → 38%, recall 47% → 52% (two Shell "suspensions"
+  that were boilerplate no longer count as adverse events).
+- Risk lexicon skips employee-award sentences (GE's false "elevated"). Devon's one-off raise is no longer
+  repeated by the annual-raise model.
+- Review queue: four misreads removed (NVDA's old $0.01 in "from $0.01 per share to $0.25", POSCO's treasury-share
+  cancellation, Shell's scrip-dividend cancellation, buyback suspension and "may be suspended" boilerplate), and
+  NVDA's "record revenue" no longer read as a record date; what is left are judgement calls.
+- A company whose last dividend is old, with nothing after it, now says just that: the last dividend found and
+  "none since" (overview), and "no dividend found after it in the filings scanned (through <date>)" (explorer).
+- Pages: "payable" for a future pay date on the overview cards, "N open checks" (singular when 1),
+  a suspended issuer with no regular dividend says so; forecasts page: no double full stop and the US
+  first; markets page: the Korea note wraps instead of being cut off; an unknown filing says "filing not
+  found"; review items no longer print "6-K FORM 6-K"; a company with only forecasts says so on the
+  explorer's latest-dividend tile instead of "—".

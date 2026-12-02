@@ -278,3 +278,47 @@ allowed several securities per issuer.
   venue), composite (one country; for a US line the same id) and share class (all countries). Only the
   listing FIGI links to openfigi.com/id/: every listing FIGI has a page there, while share-class FIGIs
   and most home-market composites answer 404 (checked 2 Dec: 14 of 14 listing pages, 2 of 8 composites).
+
+## D-027 Wrong-looking data fixed at the source, and XBRL links repaired in place
+Found by walking every live page (2 Dec). Each was a reading or matching mistake,
+not a display one, so each is fixed where it starts and the stored data is corrected by the normal
+append-only path (D-017, D-023): a re-read supersedes old readings, events left with nothing in force
+are withdrawn, nothing is deleted.
+- **Extractor.** (a) The date look-ahead stops at a share-split sentence: AAPL's 2020 10-K paired "raised
+  its quarterly dividend from $0.1925 to $0.205 ... beginning in May 2020" with the split's record and
+  effective dates, a phantom $0.205 dividend on 28 Aug 2020 that showed as $0.0513 after split
+  adjustment. (b) Such a past raise told as history, without its own dates, is a mention. (c) A sentence
+  whose subject is a preferred stock named up to three sentences before (and that does not itself say
+  common or ordinary shares) is not a common dividend: Boeing's $15.00 a quarter is its mandatory
+  convertible preferred; the common dividend has been suspended since 2020. (d) "an expected annual dividend
+  level of $1.11" is a year's total (AT&T 2022) and "par value $0.01 per share" is not a dividend (3M 2024).
+  A plain "ordinary annual dividend of EUR 4.12" is kept: annual payers declare exactly that (a first,
+  broader version of this rule withdrew Sanofi's 2026 dividend in the rehearsal and was narrowed).
+- **XBRL matching.** An XBRL-only event is dated by the 10-Q that reported it, which falls in the next
+  quarter, so matching by date let it swallow the next quarter's fact (GE, META, MMM, T: quarters
+  missing, and 30+ failed reconciliations for GE). It now matches only a restatement of its own period.
+  A zero per-share fact links nowhere (it showed as GE's $0.00 row).
+- **Misreads that reached the review queue.** "from $0.01 per share to $0.25 per share": the first figure is the
+  old dividend (NVDA 2026). Cancel / suspend applied to shares or a buyback ("treasury shares cancellation",
+  "suspension of the share buyback programme", "cancellation of the scrip dividend"), and modal boilerplate
+  ("may be suspended or terminated at any time"), is blanked out before the status is classified. "record"
+  followed by revenue, earnings, quarter and the like is not a record date (NVDA's "record revenue for the
+  quarter ended April 26" had turned its headline raise into a second dividend). The queue keeps only judgement calls: totals vs instalments, fixed + variable,
+  a forecast revised by the declaration, rules vs LLM on a cancellation.
+- **Old last dividend, nothing since: say only that.** No guess about why (stopped, or stated in a form not
+  read): the explorer gives the last dividend found and the date the scanned filings reach; the overview
+  card says "none since" once the last pay date is more than about 15 months old.
+- **Repair in place** (`repair_xbrl_links`, every match run): XBRL readings that today's rules would not
+  have linked where they are get a `retracted` version and are matched again. The statement's
+  `match_log` row keeps the first decision (it is never rewritten); `event_versions` records the move
+  with rule `xbrl_rehome`. On a copy of production: 43 readings moved; quarters that had been swallowed
+  gained their own event (GE 15, T 7, MMM 5, META 3, WBA 3, GOOGL 1).
+- **Checks.** A quarter with an XBRL total but no declaration read from filing text is `info` ("no
+  declaration found in the filings scanned; XBRL used instead"), not a failed reconciliation: it is a
+  coverage note, and the XBRL-only event already stands in.
+- **Stale checks** (migration 004): `v_checks` now reads the latest checks run that covered a company,
+  not the latest that wrote a row for it. Boeing, left with no events, kept showing 8 old warnings.
+- **Risk lexicon.** Sentences about employee awards (RSUs, dividend equivalents, options) are skipped:
+  "such RSU vests or is cancelled" had scored GE's risk as elevated.
+- **Forecasts.** `annual_raise` does not repeat a raise above 20% a year later: a step that size is a
+  reset (Devon's +33% after its 2026 merger), not a habit.
