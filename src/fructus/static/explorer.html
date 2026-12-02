@@ -326,6 +326,8 @@ function renderProjections(p, d) {
     const when = last ? (last.pay_date ? "paid " + fmtD(last.pay_date) : "declared " + fmtD(last.first_seen)) : "";
     h += `<div class="card muted">No projection. Last dividend found: ${last ? `<b>${money(last.amount, last.currency)}</b> ${esc(last.kind)}, ${when}` : "—"}.
       No dividend found after it in the filings scanned${c.last_filing ? ` (through ${fmtD(c.last_filing)})` : ""}.</div>`;
+  } else if (!rows_.length && !d.events.some((e) => ["paid", "declared"].includes(e.status) && e.amount != null && e.kind !== "policy")) {
+    h += `<div class="card muted">No projection: no dividend found in the filings scanned${c.last_filing ? ` (through ${fmtD(c.last_filing)})` : ""}.</div>`;
   } else if (!rows_.length) {
     h += `<div class="card muted">No projection: the extracted history doesn't include a full recent year of dividends, so the cadence can't be read from the data. (Counted as reduced coverage on the <a href="/forecasts">scoreboard</a>.)</div>`;
   } else {

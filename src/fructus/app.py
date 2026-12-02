@@ -235,8 +235,12 @@ def projections(ticker: str) -> dict:
         if iid is None:
             raise HTTPException(404, "unknown ticker")
         last = one(con, "SELECT MAX(made_at) FROM projections WHERE mode='live' AND issuer_id=%s", (iid,))
+        # current only if the latest projection day included this company: when the model stops projecting it
+        # (Boeing, once its preferred-stock rows were withdrawn), its older projections are history, not "next"
+        latest_day = one(con, "SELECT MAX(made_at) FROM projections WHERE mode='live'")
+        current = last is not None and last == latest_day
         ps = [_proj(r) for r in rows(con, PROJ_SELECT + " WHERE p.mode='live' AND p.issuer_id=%s AND p.made_at=%s "
-                                     "ORDER BY p.series, p.horizon, p.chosen DESC, p.model", (iid, last))] if last else []
+                                     "ORDER BY p.series, p.horizon, p.chosen DESC, p.model", (iid, last))] if current else []
         pr = _latest_run(con, "predict")
         risk = rows(con, "SELECT * FROM risk_scores WHERE mode='live' AND issuer_id=%s AND run_id=%s", (iid, pr))
         bt = rows(con, PROJ_SELECT + " WHERE p.mode='backtest' AND p.chosen AND p.issuer_id=%s AND p.run_id=%s", (iid, pr))
@@ -248,7 +252,7 @@ def projections(ticker: str) -> dict:
              "amount_coverage": sum(bool(r["amount_in_range"]) for r in sc) / len(sc) if sc else None,
              "date_coverage": sum(bool(r["date_in_range"]) for r in sc) / len(sc) if sc else None,
              "missed": sum(1 for r in bt if r["outcome"] in ("cancelled", "suspended"))}
-    return {"made_at": last, "projections": ps, "risk": risk[0] if risk else None, "track_record": track, "ledger": ledger}
+    return {"made_at": last if current else latest_day, "projections": ps, "risk": risk[0] if risk else None, "track_record": track, "ledger": ledger}
 
 
 @app.get("/api/forecasts")
