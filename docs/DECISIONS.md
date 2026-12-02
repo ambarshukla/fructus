@@ -514,3 +514,7 @@ figure one payment or a year's total.
 - **Still open**: TotalEnergies' Oct 2021 interim (declared before the scan window, reported in a table 9 months after
   payment, so it is history to the matcher); KB's FY2021 interim (KRW 750) is labelled final and undated; the risk
   backtest reads Shinhan's move from a year-end to quarterly dividends as a cut.
+- **Phone width, checked at a true 390 px** (Chrome's DevTools device emulation; a headless window stops at ~500 px):
+  every page now fits the screen. Two pages overflowed sideways: below 960 px the company page's grid column took the
+  events table's full width (`1fr` keeps an automatic minimum; now `minmax(0, 1fr)`, so the table scrolls in its own
+  box), and the overview's matching table now scrolls in its card. Event dates no longer break at the hyphen.

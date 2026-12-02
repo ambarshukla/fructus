@@ -223,4 +223,5 @@
   non-US declarations merge like proposals.
 - Reading-level diff over all 1,601 filings (85 readings), then six rehearsals on copies of production; the last
   matches the one before it and a second `match` changes nothing.
+- Phone width checked at a true 390 px on all eight pages: the company page and the overview no longer scroll sideways.
 - Production sequence for this change: `reextract match compare checks predict` (no migration).
