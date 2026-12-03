@@ -13,6 +13,7 @@ def test_docs_page_is_the_sites_own_guide():
     r = client.get("/docs")
     assert r.status_code == 200
     assert "<h1>Docs</h1>" in r.text and 'id="markets"' in r.text
+    assert 'class="card wide"' in r.text   # the markets table breaks out of the 900px text column
 
 
 def test_api_reference_moved_under_docs():

@@ -246,3 +246,8 @@
 - Duplicates dropped (company cards: Explorer; accuracy: Forecasts), with `/api/accuracy`. Per-market detail and the
   matching table are folded so the page reads in one screen.
 - Tests: `tests/test_pages.py` (pages, redirects, nav). No migration, no data step: a deploy is the box rebuild only.
+- Deployed (box 3e0c7db). The live screenshot showed the markets table clipped at the South Korea column: the
+  table card now breaks out of the 900px text column to the full page width, and long status badges wrap.
+- Explorer: "Full analysis →" is an outlined button next to the company's name instead of at the pane's far edge, and
+  the open company in the list has an accent-tinted band, a wider accent bar and a brighter ticker and name, so it no
+  longer looks like a hovered row.
