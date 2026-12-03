@@ -42,7 +42,7 @@ MAX_ATTEMPTS = 4
 def sync_issuers(con, log=print) -> dict:
     """Insert issuers, primary securities and splits from companies.yaml. Idempotent."""
     n_new = n_split = 0
-    for c in companies():
+    for c in companies(include_retired=True):
         r = con.execute(
             """INSERT INTO issuers (cik, name, market, filer_form, look_for, windows, match_window_days)
                VALUES (%s, %s, %s, %s, %s, %s, %s)
@@ -55,6 +55,9 @@ def sync_issuers(con, log=print) -> dict:
              json.dumps([[str(a), str(b)] for a, b in c["windows"]]), c.get("match_window_days"))).fetchone()
         issuer_id = r["issuer_id"] if r else con.execute("SELECT issuer_id FROM issuers WHERE cik=%s", (c["cik"],)).fetchone()["issuer_id"]
         n_new += bool(r and r["inserted"])
+        # retired from the site (D-038): kept in the tables, left out of v_issuers; clearing `retired` brings it back
+        con.execute("""UPDATE issuers SET retired_at = CASE WHEN %s THEN COALESCE(retired_at, now()) END
+                       WHERE issuer_id = %s AND (retired_at IS NULL) = %s""", (bool(c.get("retired")), issuer_id, bool(c.get("retired"))))
         con.execute("""INSERT INTO securities (issuer_id, ticker, exch_code, is_primary) VALUES (%s, %s, 'US', true)
                        ON CONFLICT (ticker, exch_code) DO NOTHING""", (issuer_id, c["ticker"]))
         if c.get("home"):   # the home-market ordinary share of an issuer followed through its ADR

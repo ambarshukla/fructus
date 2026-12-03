@@ -268,3 +268,16 @@
   347 -> 363; nothing else changed; 11 open review items and 25 warnings before and after.
 - Production sequence: `reference reextract match compare checks predict` (no migration), then the box rebuild
   (config text changed).
+
+## 2026-12-03 (night): reconciliation against issuers' figures (D-038)
+
+- `python -m fructus.reconcile <truth.yaml>`: per-company PASS/FAIL against independent figures (truth file private).
+- Before: KB, Shinhan pass; POSCO (fixed in D-037), Toyota, SAP, Sony fail. After: KB, Shinhan, POSCO, Toyota, SAP
+  pass (20, 20, 16, 10, 6 payments); Sony retired (migration 007, `retired:` in companies.yaml).
+- Rule fixes: Japanese annual dividend tables, bracketed prior-year figures, components, year totals, approvals, nearest
+  "per share", forecast scope. Matcher/checks: pay-date-only readings placed a month before payment.
+- Rehearsed on fructus_r32 (copy of production after D-037): `migrate reference reextract match compare checks
+  predict`; other companies' changes: Costco, Devon (x2), GE, Lloyds corrected, Shinhan two kind labels; review queue
+  (11) and warnings (25) unchanged. 110 tests.
+- Production sequence: `deploy/pipeline-production.sh migrate reference reextract match compare checks predict`, then
+  the box rebuild.

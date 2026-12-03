@@ -119,3 +119,17 @@ def test_api_health_and_pages(con, world):
     assert client.get("/api/companies/TEST").status_code == 200
     assert client.get("/api/companies/NOPE").status_code == 404
     assert client.get("/review").status_code == 200
+
+
+def test_a_retired_issuer_leaves_every_view_but_keeps_its_rows(con, world):
+    """D-038: retiring a company hides it from v_issuers (and so from v_events and every page); nothing is deleted."""
+    iss = world.issuer("RET", market="UK")
+    world.statement(iss, "2021-01-10", amount=0.30, pay="2021-02-01")
+    match_issuer(con, iss, None, log=lambda *a: None)
+    assert rows(con, "SELECT 1 FROM v_events WHERE ticker='RET'")
+    con.execute("UPDATE issuers SET retired_at = now() WHERE issuer_id=%s", (iss["issuer_id"],))
+    assert not rows(con, "SELECT 1 FROM v_issuers WHERE ticker='RET'")
+    assert not rows(con, "SELECT 1 FROM v_events WHERE ticker='RET'")
+    assert rows(con, "SELECT 1 FROM events WHERE issuer_id=%s", (iss["issuer_id"],))       # still there
+    con.execute("UPDATE issuers SET retired_at = NULL WHERE issuer_id=%s", (iss["issuer_id"],))
+    assert rows(con, "SELECT 1 FROM v_events WHERE ticker='RET'")                           # and back

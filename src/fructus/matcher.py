@@ -712,7 +712,10 @@ def place(known: str, record: str | None, pay: str | None) -> str:
     """The date that puts a dividend in a fiscal quarter, for matching it to that quarter's XBRL total (which counts
     dividends DECLARED in the quarter): when it was announced, unless it only became known after its record (or pay)
     date, as in a later report's dividend table (META), where that date is the best evidence of its quarter (D-032)."""
-    anchor = str(record or pay or "")[:10] or None
+    # With only a pay date, the declaration came weeks earlier: "the dividend declared in December 2018, which was paid
+    # on January 25, 2019" (GE's 10-K) belongs to Q4 2018's total, not Q1 2019's. A month before payment places it
+    # (US dividends are typically declared four to eight weeks before they are paid); a record date is exact (D-038).
+    anchor = str(record or "")[:10] or (plus(str(pay)[:10], -30) if pay else None)
     known = str(known)[:10]
     return anchor if anchor and anchor < known else known
 
