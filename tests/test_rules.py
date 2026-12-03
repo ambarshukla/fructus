@@ -482,3 +482,32 @@ def test_a_fiscal_year_end_is_not_a_pay_date():
             "2025, of €3.40 per share, representing an increase of 5.6% compared to the dividend of €3.22 per share for "
             "the year 2024.", "FR")
     assert s.amount == 3.40
+
+
+def test_korean_dividend_notice_quarterly():
+    t = ("Resolution on Cash Dividend Payment On August 8, 2023 at the Board of Directors meeting, POSCO HOLDINGS INC. resolved "
+         "to pay cash dividend of the 2 nd quarter for the fiscal year 2023 as follows: | Cash Dividend per Share (KRW) | 2,500 |\n"
+         "Dividend Yield (%) | 0.6 |\nRecord Date | June 30, 2023 |\nProvisional Dividend Payment Date | August 28, 2023 |\n"
+         "Total Cash Dividend Amount (KRW) | 189,690,517,500 |")
+    s = one(t, "KR")
+    assert (s.amount, s.currency, s.kind, s.status, s.record_date, s.pay_date) == \
+        (2500.0, "KRW", "regular", "declared", "2023-06-30", "2023-08-28")
+
+
+def test_korean_year_end_notice_reads_the_payment_not_the_year_totals():
+    t = ("Resolution on Year-end Dividend Payment On January 31, 2024 at the Board of Directors meeting, POSCO HOLDINGS INC. "
+         "resolved to pay year-end cash dividend as follows: | Year-end Cash Dividends per Share (KRW) | 2,500 |\n"
+         "Dividend Ratio to Market Value (%) | 0.6 |\nRecord Date | February 29, 2024 |\nProposed Dividend Payment Date | — |\n"
+         "Year-end Dividend (KRW) | 189,690,517,500 |\nTotal Annual Dividend per Share (KRW) | 10,000 |\n"
+         "— Year-end Dividend per Share (KRW) | 2,500 |\n— Quarterly Dividend per Share (KRW) | 7,500 |")
+    s = one(t, "KR")
+    assert (s.amount, s.kind, s.record_date, s.pay_date) == (2500.0, "final", "2024-02-29", None)
+
+
+def test_korean_notice_for_a_subsidiary_is_skipped():
+    t = ("Resolution on Year-end Dividend Payment (Disclosure of POSCO HOLDINGS’ Subsidiary Company POSCO) On January 30, 2024 "
+         "at the Board of Directors meeting, POSCO resolved to pay year-end cash dividend as follows: | Year-end Cash Dividends per "
+         "Share (KRW) | 6,113 |\nDividend Ratio to Market Value (%) | — |\nRecord Date | December 31, 2023 |\n"
+         "Proposed Dividend Payment Date | — |\n* Above ‘Dividend Ratio to Market Value(%)’ is not applicable as POSCO is an "
+         "unlisted company")
+    assert not [s for s in extract(t, "KR") if s.status != "mention"]

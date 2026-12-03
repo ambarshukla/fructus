@@ -597,3 +597,23 @@ company's history by accident or out of curiosity.
 - **Fails closed.** With no key configured the server refuses every decision ("switched off"), so a forgotten setting
   leaves the site read-only, never open. Local development sets `REVIEW_KEY` in `.env` to decide items.
 - Not chosen: a confirm step alone (it stops accidents, not a curious visitor), and user accounts (one maintainer).
+
+## D-037 Korean dividend notices are read as forms
+
+POSCO Holdings showed no dividends at all, though it pays every quarter. Its declarations are 6-Ks of their own, set out
+as a form, not a sentence: "Resolution on Cash Dividend Payment ... resolved to pay cash dividend of the 2nd quarter ...
+Cash Dividend per Share (KRW) | 2,500 | ... Record Date | June 30, 2023 | Provisional Dividend Payment Date | August 28,
+2023". The sentence extractor needs "per share" after a figure, so it read nothing from them, and the few sentences that
+did mention a POSCO dividend had no dates.
+
+- **A form reader for KR** (`extract_kr_resolutions`), like the Japanese and US table readers: one dividend per notice,
+  amount from the labelled per-share line, record date, and the payment date when it is printed (a year-end's is
+  often a dash: left empty, not guessed). Quarters are `regular`, the year-end `final`, all `declared` (the board resolved).
+- **A year-end notice restates the year** ("Total Annual Dividend per Share (KRW) 10,000 ... Quarterly Dividend per Share
+  (KRW) 7,500"): only the labelled payment line is read.
+- **Notices about a subsidiary are skipped**: "(Disclosure of POSCO HOLDINGS' Subsidiary Company POSCO) ... POSCO resolved
+  to pay" is the steel company's dividend to its parent (KRW 6,113, 3,450, 6,278 and an interim of 687), the same trap as
+  Kookmin Bank's (D-033).
+- Checked against POSCO's own IR table (2023-2025: KRW 10,000 a year = 3 x 2,500 + a 2,500 year-end; FY2022 year-end
+  2,000) and its 2026 quarters (2,000 each, the new policy). Rehearsed on a copy of production: 16 POSCO events created,
+  every other company unchanged, review queue and warnings unchanged.

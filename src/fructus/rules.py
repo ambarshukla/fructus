@@ -497,6 +497,49 @@ def extract_final_timetable(text: str) -> list[Statement]:
     return out
 
 
+# Korean dividend notices filed as a 6-K of their own, set out as a form rather than a sentence (POSCO Holdings, 2023-26):
+# "Resolution on Cash Dividend Payment On August 8, 2023 at the Board of Directors meeting, POSCO HOLDINGS INC. resolved to
+# pay cash dividend of the 2nd quarter for the fiscal year 2023 as follows: Cash Dividend per Share (KRW) 2,500 Dividend
+# Yield (%) 0.6 Record Date June 30, 2023 Provisional Dividend Payment Date August 28, 2023 Total Cash Dividend Amount
+# (KRW) 189,690,517,500". The year-end notice says "Resolution on Year-end Dividend Payment ... Year-end Cash Dividends per
+# Share (KRW) 2,500 ... Record Date February 29, 2024 Proposed Dividend Payment Date — ..." and then restates the year
+# ("Total Annual Dividend per Share (KRW) 10,000 — ... Quarterly Dividend per Share (KRW) 7,500"): those totals are not
+# payments, so only the labelled per-share line is read. The sentence extractor finds nothing here: "(KRW) 2,500" has no
+# "per share" after the figure.
+KR_RESOLUTION = re.compile(
+    r"Resolution on (?P<yearend>Year-end )?(?:Cash )?Dividend Payment\s*"
+    # a subsidiary's notice, filed by the parent: "(Disclosure of POSCO HOLDINGS' Subsidiary Company POSCO)"
+    r"(?P<subsidiary>\((?:Disclosure of )?[^)]{0,80}\bSubsidiary\b[^)]{0,80}\))?\s*"
+    r"On\s+" + _TD + r"\s+at the Board of Directors meeting,\s*(?P<payer>[^,]{1,80}?)\s+resolved to pay\s+(?P<what>[^:]{0,160}?)"
+    r"\s+as follows:\s*(?:Year-end\s+)?Cash\s+Dividends?\s+per\s+Share\s*\(KRW\)\s*(?P<amount>\d{1,3}(?:,\d{3})+|\d+)", re.I)
+KR_RECORD = re.compile(r"Record Date\s+" + _TD, re.I)
+KR_PAYMENT = re.compile(r"(?:Provisional|Proposed|Scheduled)?\s*Dividend Payment Date\s+" + _TD, re.I)
+
+
+def extract_kr_resolutions(text: str) -> list[Statement]:
+    """Each notice is one dividend: the board's resolution, the record date and (for quarters) the payment date. The
+    payment date of a year-end is often still a dash ("Proposed Dividend Payment Date —"): left empty, not guessed."""
+    # the form is a table: its cells arrive as "Cash Dividend per Share (KRW) | 2,500 |", so the cell bars go first
+    flat = re.sub(r"\s+", " ", re.sub(r"[|   ]", " ", text))
+    out = []
+    for m in KR_RESOLUTION.finditer(flat):
+        if m["subsidiary"]:
+            continue   # the subsidiary's dividend to its parent, not the issuer's to its shareholders (see SUBSIDIARY_PAYER)
+        form = flat[m.end(): m.end() + 260]
+        rec = KR_RECORD.search(form)
+        if not rec:
+            continue   # a notice without its record date is not read: the date is what places the dividend
+        # the payment date belongs to this notice only if it comes before the next labelled block ("Total ...")
+        pay = KR_PAYMENT.search(form, rec.end(), rec.end() + 70)
+        record = find_dates(rec.group(1))[0][1]
+        payday = find_dates(pay.group(1))[0][1] if pay else None
+        kind = "final" if m["yearend"] or re.search(r"\byear-end\b", m["what"], re.I) else "regular"
+        out.append(Statement(kind=kind, status="declared", amount=float(m["amount"].replace(",", "")), currency="KRW",
+                             unit="per_share", record_date=record, pay_date=payday,
+                             quote=flat[m.start(): m.end() + (pay.end() if pay else rec.end())][:600], confidence=0.9))
+    return out
+
+
 # A Japanese parent attaches its listed subsidiaries' results to its own 6-K: "Hino Motors, Ltd. (7205) Financial Results
 # for the Fiscal Year Ending March 31, 2025 ... we will not pay a year-end dividend" inside Toyota's (7203) filing. Text
 # under another securities code's results header is not about the issuer.
@@ -530,7 +573,9 @@ def extract(text: str, market: str = "US", own_code: str | None = None) -> list[
     fy_tables = extract_fy_timetables(text) if market == "FR" else []
     if market == "FR":
         out += extract_final_timetable(text)
-    seen = {(s.kind, s.amount, s.currency, s.pay_date, s.record_date, s.status) for s in out}
+    if market == "KR":
+        out += extract_kr_resolutions(text)
+    seen ={(s.kind, s.amount, s.currency, s.pay_date, s.record_date, s.status) for s in out}
     for i, s in enumerate(sents):
         if not re.search(r"dividend|distribution", s, re.I) or len(s) > 1500:
             continue
