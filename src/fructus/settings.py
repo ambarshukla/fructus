@@ -69,8 +69,11 @@ RULES_VERSION = _rules_version()
 SQLITE_PATH = DATA_DIR / "fructus.db"   # the v1 database, read once by scripts/import_v1.py
 
 
-def companies() -> list[dict]:
-    return yaml.safe_load((CONFIG_DIR / "companies.yaml").read_text(encoding="utf-8"))["companies"]
+def companies(include_retired: bool = False) -> list[dict]:
+    """The companies in companies.yaml. A company marked `retired: <reason>` is left out (D-038): only the reference
+    step asks for it, to keep issuers.retired_at in step with the file."""
+    allc = yaml.safe_load((CONFIG_DIR / "companies.yaml").read_text(encoding="utf-8"))["companies"]
+    return allc if include_retired else [c for c in allc if not c.get("retired")]
 
 
 def markets() -> dict:

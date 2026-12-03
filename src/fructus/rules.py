@@ -64,6 +64,8 @@ _IMPLICIT_PER_SHARE_DECIDED = re.compile(r"\b(?:propos|recommend|declar)\w*\s+(?
                                          r"(?:annual\s+|ordinary\s+|final\s+|interim\s+|cash\s+)*dividend of\s*(?:US\s?)?$", re.I)
 # a figure given only for comparison: "EUR 0.45 per share, up from EUR 0.30 per share for 2022" (Deutsche Bank)
 _COMPARISON_BEFORE = re.compile(r"\b(?:up|down)\s+from\s*(?:US\s?)?$"
+                                # "has increased by 5 per cent from 3.21 pence per share in 2018" (Lloyds, D-038)
+                                r"|\b(?:increas|decreas|ris|fall|fell|grow|grew|rose)\w*\s+(?:by\s+[\d.]+\s*(?:per\s?cent|%)\s+)?from\s*(?:US\s?)?$"
                                 # "compared to the dividend of EUR 3.22 per share for the year 2024" (TotalEnergies)
                                 r"|\bcompared\s+(?:with|to)\b(?:\s+(?:the|a|an|its|our|last|prior|previous|year's|dividend|of))*\s*(?:US\s?)?$"
                                 r"|\b(?:versus|vs\.?)\s*(?:US\s?)?$", re.I)
@@ -75,6 +77,28 @@ _PAID_HISTORY_BEFORE = re.compile(r"\b(?:having paid|(?:have|has) already been p
 # ... and the part a figure leaves out: "a cash dividend of KRW 2,190 per common share (excluding the quarterly dividend
 # amount of KRW 750 per common share that has already been paid)" (KB): the 750 is the interim paid months before
 _EXCLUDED_BEFORE = re.compile(r"\bexcluding\s+(?:the\s+)?(?:\w+\s+){0,3}dividends?\s+(?:amounts?\s+)?(?:of\s+)?(?:KRW|Won|EUR|US)?\s*$", re.I)
+# a prior year's figure given in brackets for comparison: "The AGM approved the dividend proposal of €2.35 per share for
+# fiscal year 2024 (€2.20 per share for fiscal year 2023)", "... €2.50 per share for fiscal year 2025 (fiscal year 2024:
+# €2.35 per share)", "a total dividend for 2022 of €2.05 per share (2021: €2.45)" (SAP). Read as news it amended the
+# event of the year before and shifted every later year by one (D-038). Only a bracket that names a year, in a sentence
+# that has another amount outside the bracket.
+_YEAR_BRACKET = re.compile(r"\((?:[^()]{0,40}?\b(?:19|20)\d\d\s*:[^()]{0,40}|[^()]{0,40}?\bfor\s+(?:the\s+)?(?:fiscal\s+)?(?:year\s+)?(?:19|20)\d\d\s*)\)", re.I)
+# a part of the dividend, not a payment of its own: "a dividend of €2.45 per share ..., which includes an extraordinary
+# dividend component of €0.50 per share to celebrate SAP's 50th anniversary" (inside SAP's FY2021 dividend)
+_COMPONENT_BEFORE = re.compile(r"\binclud\w*\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,3}dividends?\s+(?:component\s+|element\s+|portion\s+)?"
+                               r"(?:of\s+)?(?:US\s?)?[\$€£¥₩]?\s*$", re.I)
+# a year's total, stated next to the payment it sums: "Interim dividend: 40 yen per share ... Full-year dividend (forecast):
+# 90 yen per share" (Toyota), "the total annual dividend per share ... is 25 yen" (Sony)
+# Not a plain "full year dividend": in UK usage that is the final payment ("Barclays declares a full year dividend of 6.0p
+# per share, resulting in a total dividend of 9.0p"); only the forecast total and "total annual" are year totals.
+# ("total ordinary dividend ... 3.37 pence" is Lloyds' year total; SAP's single payment is "a total dividend for 2022 of
+# €2.05", without "ordinary", and stays a payment)
+_YEAR_TOTAL_BEFORE = re.compile(r"\b(?:total\s+annual|annual\s+total|total\s+ordinary)\s+(?:cash\s+)?dividends?\b[^.;]{0,40}?$"
+                                r"|\bfull[- ]year\s+dividends?\s*\(?\s*forecast\s*\)?\s*:?\s*$", re.I)
+# ... and one already announced, mentioned beside the new one: "This is in addition to the interim ordinary dividend of
+# 1.12 pence per share that was announced in the 2019 half year results" (Lloyds' final-dividend announcement)
+_ANNOUNCED_AFTER = re.compile(r"^\s*(?:pence\s+|p\s+|cents\s+)?per\s+(?:\w+\s+){0,2}share\s+(?:that|which)\s+(?:was|were|has been)\s+"
+                              r"(?:announced|paid|declared)\s+(?:in|on|with)\b", re.I)
 _PER_SHARE = re.compile(r"\bper\s+(?:\w+\s+){0,3}(share|ADS|ADR|American Depositary)", re.I)
 _BIG = re.compile(r"^\s*(?:million|billion|bn|m\b|trillion)", re.I)
 
@@ -92,7 +116,12 @@ STATUS_RULES = [  # first match wins, most specific first
     ("proposed", re.compile(r"\bsubject to (?:the )?(?:approval|decision|vote)\w* (?:at|of|by) (?:the |our )?(?:annual general |general )?"
                             r"(?:shareholders|meeting|AGM)|\bsubject to (?:the )?shareholders\W{0,2}s?\W? (?:meeting\W{0,2}s? )?(?:decision|approval|vote)", re.I)),
     # "shareholders approved the proposed dividend of EUR 3.92" (Sanofi) is the approval, not a proposal
-    ("approved",re.compile(r"\bapproved\s+(?:the\s+)?(?:proposed|recommended)\b", re.I)),
+    ("approved",re.compile(r"\bapproved\s+(?:the\s+)?(?:proposed|recommended)\b"
+                           # "The AGM approved the dividend proposal of €2.50", "the dividend proposal of €2.05 per share for
+                           # fiscal year 2022 was approved", "approved all agenda items ..., including the dividend proposal" (SAP)
+                           # (a decimal point is not a sentence end: "proposal of €2.20 per share ... was approved")
+                           r"|\bapproved\b(?:[^.]|\.\d){0,80}?\bdividend proposal\b"
+                           r"|\bdividend proposal\b(?:[^.]|\.\d){0,80}?\b(?:was|were|has been)\s+approved\b", re.I)),
     ("proposed", re.compile(r"\b(propos|recommend)", re.I)),
     ("approved", re.compile(r"\bapprov", re.I)),
     ("declared", re.compile(r"\b(declar|announc|authori[sz]|resolv|determin|set the|board .{0,40} (?:raise|increase)|will pay|to be paid|payable)", re.I)),
@@ -298,6 +327,14 @@ def find_dates(s: str) -> list[tuple[int, str]]:
     return out
 
 
+_ANY_AMOUNT = re.compile(r"(?:US\s?)?\$\s?\d|[€£¥₩]\s?\d|\b(?:EUR|JPY|KRW|Won)\s?\d|\d(?:[\d,.]*\d)?\s?(?:yen|cents|pence|euros?|won)\b", re.I)
+
+
+def _bracket_at(s: str, pos: int) -> re.Match | None:
+    """The year-naming bracket that contains position pos, if any."""
+    return next((b for b in _YEAR_BRACKET.finditer(s) if b.start() < pos < b.end()), None)
+
+
 def find_amounts(s: str, cents_currency: str = "USD") -> list[tuple[int, float, str, str]]:
     """(position, amount, currency, unit) for per-share amounts only.
 
@@ -315,11 +352,23 @@ def find_amounts(s: str, cents_currency: str = "USD") -> list[tuple[int, float, 
             ps = _PER_SHARE.search(after)
             if ps and ps.start() > 45:
                 ps = None
+            if ps and _ANY_AMOUNT.search(after[: ps.start()]):
+                # the "per share" belongs to the nearer figure: "1 Euro 174.7 yen Approx. 175 yen Dividend per Share
+                # (Planned)" is an exchange-rate row followed by a header, not a 174.7 yen dividend (Sony, D-038)
+                ps = None
             if not ps and not (_IMPLICIT_PER_SHARE_AFTER.match(after)
                                and _IMPLICIT_PER_SHARE_BEFORE.search(s[max(0, m.start() - 45): m.start()])) \
                     and not (_IMPLICIT_PER_SHARE_DECIDED.search(s[max(0, m.start() - 80): m.start()])
                              # not "EUR 3.22/share for fiscal year 2024": TotalEnergies' ANNUAL total of quarterly interims
                              and not after.startswith("/")):
+                continue
+            bracket = _bracket_at(s, m.start())
+            if bracket and any(not (bracket.start() < a.start() < bracket.end()) for a in _ANY_AMOUNT.finditer(s)):
+                continue   # a prior year's figure in brackets, beside this year's
+            if _ANNOUNCED_AFTER.match(s[m.end(): m.end() + 90]):
+                continue   # an earlier dividend, mentioned as already announced or paid
+            if _COMPONENT_BEFORE.search(s[max(0, m.start() - 90): m.start()]) \
+                    or _YEAR_TOTAL_BEFORE.search(s[max(0, m.start() - 70): m.start()]):
                 continue
             if _COMPARISON_BEFORE.search(s[max(0, m.start() - 30): m.start()]) \
                     or _PAID_HISTORY_BEFORE.search(s[max(0, m.start() - 170): m.start()]) \
@@ -404,6 +453,60 @@ def extract_jp_tables(text: str, skip: list[tuple[int, int]] | None = None) -> l
         out.append(Statement(kind=kind, status="proposed" if scheduled else "declared", amount=float(m.group(1).replace(",", "")),
                              currency="JPY", unit="per_share", record_date=record, pay_date=pay,
                              quote=flat[max(0, m.start() - 160): m.end() + 60][:600], confidence=0.9))
+    return out
+
+
+# Japanese results summaries (kessan tanshin) all carry the same table: "2. Dividends | Annual dividends per share |
+# First quarter-end | Second quarter-end | Third quarter-end | Year-end | Total" (Sony) or "Annual cash dividends per common
+# share | End of first quarter | ... | Year-end | Total" (Toyota), one row per fiscal year: "Fiscal year ended March 31,
+# 2024 | - | 40.00 | - | 45.00 | 85.00" / "FY2024 | — | 30.00 | — | 45.00 | 75.00". Only the actual rows are read (a
+# "(Forecast)" row is the company's plan, read elsewhere from its sentences). A finished year's row must add up: its
+# quarters sum to its Total, which catches a misaligned row before it becomes a dividend. A split year can show no total
+# ("- " when the interim is pre-split and the year-end post-split, Sony FY2024): then the row is read only if both the
+# interim and the year-end are there. The current year's row is filled left to right as quarters are paid, so a short
+# row ("- | 12.50 | -") is that year's interim alone. The record dates are the quarter ends the columns name: for a March
+# year-end company, Second quarter-end = 30 September, Year-end = 31 March. (A subsidiary's attached table, "Dividends per
+# share | 1Q | 2Q | 3Q | Year-end | Annual" for Hino Motors inside Toyota's 6-K, has other headers and is not read.)
+# (the full-year summary in May adds columns between the title and the quarters: "Annual cash dividends per common share
+# Total amount of cash dividends (annual) Dividends payout ratio (consolidated) Ratio of ... End of first quarter ... Yen
+# Yen Yen Yen Yen Million yen % %"; those titles have no digits, the rows' extra cells are read past the fifth)
+JP_ANNUAL_HEADER = re.compile(r"Annual\s+(?:cash\s+)?dividends\s+per\s+(?:common\s+)?share\s+(?:[^\d]{0,320}?\s)?"
+                              r"(?:First quarter-end|End of first quarter)"
+                              r"\s+(?:Second quarter-end|End of second quarter)\s+(?:Third quarter-end|End of third quarter)"
+                              r"\s+Y\s?ear-end\s+Total\s+(?:Yen\s+){5}", re.I)
+# (the optional parts after the year never eat the space before the first cell: "FY2024 — 30.00", "... 2025 * - 50.00")
+JP_ANNUAL_ROW = re.compile(r"(?:Fiscal year end(?:ed|ing) March 31,\s*|FY\s?)((?:19|20)\d\d)(?P<forecast>\s*\(forecast\))?(?:\s*\*\d?)?"
+                           r"(?P<cells>(?:\s+(?:[\d,]+\.\d+|[-—–](?=\s|$)))*)", re.I)
+
+
+def extract_jp_annual_tables(text: str, skip: list[tuple[int, int]] | None = None) -> list[Statement]:
+    flat = re.sub(r"\s+", " ", re.sub(r"[|]", " ", text))
+    out = []
+    for h in JP_ANNUAL_HEADER.finditer(flat):
+        if any(a <= h.start() < b for a, b in skip or []):
+            continue
+        block = flat[h.end(): h.end() + 700]
+        stop = re.search(r"Note|\(Note\)|Revisions to the forecast|\d\.\s+Forecast", block)
+        block = block[: stop.start()] if stop else block
+        for r in JP_ANNUAL_ROW.finditer(block):
+            if r["forecast"]:
+                continue
+            cells = r["cells"].split()[:5]
+            num = [float(c.replace(",", "")) if c[0].isdigit() else None for c in cells]
+            fy = int(r.group(1))
+            if len(num) == 5:
+                quarters, total = num[:4], num[4]
+                if total is not None and abs(sum(q for q in quarters if q) - total) > 0.01:
+                    continue   # does not add up: misaligned or not this table
+                if total is None and not (quarters[1] and quarters[3]):
+                    continue   # no total to check against and not both payments: not read
+            elif len(num) > 3:
+                continue       # four cells: a year-end without its total is ambiguous
+            slots = [("interim", f"{fy - 1}-06-30"), ("interim", f"{fy - 1}-09-30"), ("interim", f"{fy - 1}-12-31"), ("final", f"{fy}-03-31")]
+            for (kind, record), value in zip(slots, num[:4]):
+                if value:
+                    out.append(Statement(kind=kind, status="declared", amount=value, currency="JPY", unit="per_share",
+                                         record_date=record, quote=flat[h.start(): h.end() + r.end()][:600], confidence=0.85))
     return out
 
 
@@ -568,6 +671,8 @@ def extract(text: str, market: str = "US", own_code: str | None = None) -> list[
             return flat.find(" ".join(s.split())[:80])
         sents = [s for s in sents if not any(a <= at(s) < b for a, b in foreign)]
     out: list[Statement] = extract_jp_tables(text, foreign_sections(re.sub(r"\s+", " ", text), own_code)) if market == "JP" else []
+    if market == "JP":
+        out += extract_jp_annual_tables(text, foreign_sections(re.sub(r"\s+", " ", re.sub(r"[|]", " ", text)), own_code))
     if market == "US":
         out += extract_dividend_tables(text)
     fy_tables = extract_fy_timetables(text) if market == "FR" else []
@@ -657,8 +762,20 @@ def extract(text: str, market: str = "US", own_code: str | None = None) -> list[
             # in kind": Sanofi 2022), the cash amount's kind comes from its own neighbourhood, not the in-kind one's words
             clause_end = s.find(",", pos) if s.find(",", pos) > 0 else pos + 60
             ctx = s[max(0, pos - 160): pos + 60] if multi else s[max(0, pos - 60): clause_end] if re.search(r"\bin kind\b", s, re.I) else s
+            # a component named after the amount does not set its kind: "a dividend of €2.45 ..., which includes an
+            # extraordinary dividend of €0.50" is SAP's regular FY2021 payment with a special inside it (D-038)
+            comp = re.search(r",?\s*(?:which\s+)?includ(?:es|ing)\b", s[pos:])
+            if comp and not multi:
+                ctx = s[: pos + comp.start()]
             kind = classify(KIND_RULES, ctx, "regular" if market == "US" else "unknown")
-            st = Statement(kind=kind, status=status, amount=amount, currency=ccy, unit=unit,
+            amt_status = status
+            if status == "forecast":
+                # a forecast word that comes only after the next figure is about that figure: "-Interim dividend: 40 yen
+                # per share (+10 yen YoY) -Full-year dividend (forecast) : 90 yen per share" (Toyota, D-038)
+                nxt = next((a.start() for a in _ANY_AMOUNT.finditer(s) if a.start() > pos + 2), None)
+                if nxt is not None:
+                    amt_status = classify(STATUS_RULES, NOT_DIVIDEND_ACTION.sub(" ", s[:nxt]), "mention")
+            st = Statement(kind=kind, status=amt_status, amount=amount, currency=ccy, unit=unit,
                            quote=s[:600], **({} if multi and len(roles) < 2 else roles))
             n_dates = sum(1 for d in (st.ex_date, st.record_date, st.pay_date) if d)
             st.confidence = round(min(1.0, 0.3 + 0.2 * n_dates + (0.1 if status != "mention" else 0)), 2)

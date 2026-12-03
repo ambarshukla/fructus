@@ -617,3 +617,41 @@ did mention a POSCO dividend had no dates.
 - Checked against POSCO's own IR table (2023-2025: KRW 10,000 a year = 3 x 2,500 + a 2,500 year-end; FY2022 year-end
   2,000) and its 2026 quarters (2,000 each, the new policy). Rehearsed on a copy of production: 16 POSCO events created,
   every other company unchanged, review queue and warnings unchanged.
+
+## D-038 Reconcile against the issuers' own figures; retire what cannot pass
+
+Fixes kept arriving one at a time because nothing compared the site with an independent source outside the US (where
+XBRL does that job). Each walk of the pages found the next problem. Ground truth now exists for the six weakest issuers
+(their IR dividend tables, Sony's and SAP's own figures; IR_GROUND_TRUTH in the private repo), and `fructus.reconcile`
+checks every live dividend against it: each listed payment on the site with the same amount at the same time, nothing
+on the site that is not listed. A company passes only with nothing missing, nothing extra and no amount different.
+
+Fixes it drove (each rehearsed on a copy of production, every other company's events diffed):
+- **Japanese results tables** (`extract_jp_annual_tables`): "Annual dividends per share | First quarter-end | ... |
+  Year-end | Total", actual rows only, a finished year must add up to its Total. Toyota: 10/10.
+- **SAP**: a prior year's figure in brackets ("(€2.20 per share for fiscal year 2023)") amended the year before and
+  shifted every later year by one; now a comparison. "Which includes an extraordinary dividend component of €0.50" is a
+  component, not a payment, and does not make the €2.45 special. "The dividend proposal ... was approved" is an approval.
+  SAP: 6/6.
+- **Year totals and history**: "Full-year dividend (forecast): 90 yen", "total annual", "total ordinary dividend", "has
+  increased by 5 per cent from 3.21 pence", "the interim ... that was announced in the half year results". A plain UK
+  "full year dividend" stays a payment (it is the final).
+- **"Per share" belongs to the nearest figure**: Sony's exchange-rate row before "Dividend per Share (Planned)" was read
+  as six yen dividends.
+- **A forecast word applies to the figures it precedes**: Toyota's "Interim dividend: 40 yen ... Full-year dividend
+  (forecast): 90 yen" no longer makes the interim a forecast.
+- **Matcher**: a reading with only a pay date is placed a month before payment when matched to an XBRL quarter (GE's
+  "declared in December 2018, paid 25 January 2019" now completes Q4 2018's event instead of duplicating it); the
+  XBRL check places events the same way.
+- Found by the diff and correct now: Lloyds' cancelled 2019 final is 2.25p (was the 2018 figure, 2.14p); Costco's 2017
+  special is $7.00 (was $0.50, the regular paid with it, which cleared a standing XBRL warning); Devon's March 2021
+  variable is $0.19; a Devon "$1.35 variable" that was the fixed-plus-variable total is withdrawn.
+
+**Sony is retired from the site.** Its SEC filings give dividends as forecasts and confirm the payments months later
+(results tables in August, the 20-F in June), so four of its eight payments could only appear as known after they were
+paid. Retiring is not deleting (D-017): migration 007 adds `issuers.retired_at`, v_issuers leaves a retired company
+out, and so every page and step drops it at once; its filings, readings and events stay, and clearing `retired` in
+companies.yaml brings it back. Japan stays on the site through Toyota.
+
+Not changed: SAP's FY2020 dividend stays "proposed" (its approval was never filed with the SEC); Toyota's interims
+and KB's dividends have no pay date (not in their 6-Ks).

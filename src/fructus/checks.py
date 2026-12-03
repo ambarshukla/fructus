@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 
 from .db import Run, connect, rows
-from .matcher import derive_ex
+from .matcher import derive_ex, place
 
 
 def run_checks(con=None, tickers: list[str] | None = None, log=print) -> int:
@@ -118,11 +118,15 @@ def _xbrl_recon(con, c: dict) -> list[tuple]:
         if start < lo:
             continue
         # only events found in filing text: XBRL-only events would reconcile with themselves
-        evs = rows(con, """SELECT e.id, e.amount, e.dividend_type FROM v_events e WHERE e.issuer_id=%s AND e.first_seen BETWEEN %s AND %s
-                           AND e.status NOT IN ('forecast','proposed') AND e.amount IS NOT NULL AND e.currency='USD'
-                           AND EXISTS (SELECT 1 FROM event_versions v JOIN statements s USING (statement_id)
-                                       WHERE v.event_id=e.id AND s.method='rule')""",
-                   (c["issuer_id"], start, (date.fromisoformat(end) + timedelta(days=3)).isoformat()))
+        # an event belongs to the quarter the matcher places it in (matcher.place: announced then, unless only known
+        # after its record or pay date), so the check and the matcher agree on GE's "declared in December, paid 25
+        # January" dividend first seen in February's 10-K (D-038)
+        evs = [e for e in rows(con, """SELECT e.id, e.amount, e.dividend_type, e.first_seen, e.record_date, e.pay_date
+                                       FROM v_events e WHERE e.issuer_id=%s
+                                       AND e.status NOT IN ('forecast','proposed') AND e.amount IS NOT NULL AND e.currency='USD'
+                                       AND EXISTS (SELECT 1 FROM event_versions v JOIN statements s USING (statement_id)
+                                                   WHERE v.event_id=e.id AND s.method='rule')""", (c["issuer_id"],))
+               if start <= place(e["first_seen"], e["record_date"], e["pay_date"]) <= (date.fromisoformat(end) + timedelta(days=3)).isoformat()]
         total = round(sum(e["amount"] for e in evs), 4)
         regular = round(sum(e["amount"] for e in evs if e["dividend_type"] != "special"), 4)
         eid = evs[0]["id"] if evs else None

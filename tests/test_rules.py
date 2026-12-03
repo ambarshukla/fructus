@@ -511,3 +511,62 @@ def test_korean_notice_for_a_subsidiary_is_skipped():
          "Proposed Dividend Payment Date | — |\n* Above ‘Dividend Ratio to Market Value(%)’ is not applicable as POSCO is an "
          "unlisted company")
     assert not [s for s in extract(t, "KR") if s.status != "mention"]
+
+
+# ---- D-038: the fixes found by reconciling against the issuers' own dividend tables
+
+def test_japanese_annual_dividend_table_reads_actual_rows_that_add_up():
+    t = ("2. Cash Dividends | Annual cash dividends per common share | Total amount of cash dividends (annual) | Dividends "
+         "payout ratio (consolidated) | End of first quarter | End of second quarter | End of third quarter | Year-end | Total |\n"
+         "Yen | Yen | Yen | Yen | Yen | Million yen | % |\nFY2023 | — | 25.00 | — | 35.00 | 60.00 | 816,968 | 33.4 |\n"
+         "FY2024 | — | 30.00 | — | 45.00 | 75.00 | 1,011,753 | 20.4 |\nFY2025 (forecast) | — | — | — | — | — |")
+    got = sorted((s.record_date, s.kind, s.amount) for s in extract(t, "JP", "7203"))
+    assert got == [("2022-09-30", "interim", 25.0), ("2023-03-31", "final", 35.0),
+                   ("2023-09-30", "interim", 30.0), ("2024-03-31", "final", 45.0)]
+
+
+def test_japanese_annual_table_split_year_current_year_and_a_row_that_does_not_add_up():
+    t = ("2. Dividends | Annual dividends per share | | First quarter-end | Second quarter-end | Third quarter-end | Year-end | "
+         "Total |\nYen | Yen | Yen | Yen | Yen |\nFiscal year ended March 31, 2025 * | - | 50.00 | - | 10.00 | - |\n"
+         "Fiscal year ending March 31, 2026 | - | 12.50 | - |\nFiscal year ending March 31, 2026 (Forecast) | | | | 12.50 | - |")
+    got = sorted((s.record_date, s.amount) for s in extract(t, "JP"))
+    assert got == [("2024-09-30", 50.0), ("2025-03-31", 10.0), ("2025-09-30", 12.5)]
+    bad = t.replace("Fiscal year ending March 31, 2026 | - | 12.50 | - |\n", "").replace("- | 50.00 | - | 10.00 | - |", "- | 50.00 | - | 10.00 | 70.00 |")
+    assert not extract(bad, "JP")   # 50 + 10 is not 70: a row that does not add up is not read
+
+
+def test_prior_year_figure_in_brackets_is_a_comparison():
+    s = one("The AGM approved the dividend proposal of €2.35 per share for fiscal year 2024 (€2.20 per share for fiscal year 2023).", "DE")
+    assert (s.amount, s.status) == (2.35, "approved")
+    s = one("The AGM approved the dividend proposal of €2.50 per share for fiscal year 2025 (fiscal year 2024: €2.35 per share).", "DE")
+    assert s.amount == 2.50
+    assert [x.amount for x in extract("The directors have recommended a final dividend of 2.25 pence per share "
+                                      "(2018: 2.14 pence per share) totalling £1,586 million.", "UK")] == [0.0225]
+
+
+def test_a_component_is_not_a_payment_and_does_not_set_the_kind():
+    s = one("For the year ended December 31, 2021, the Executive Board intends to propose that a dividend of €2.45 per share be "
+            "paid from the profits of SAP SE, which includes an extraordinary dividend component of €0.50 per share to celebrate "
+            "SAP’s 50 th anniversary in 2022.", "DE")
+    assert (s.amount, s.kind) == (2.45, "unknown")
+
+
+def test_year_totals_comparisons_and_earlier_dividends_are_not_payments():
+    assert not [x for x in extract("Share- -Interim dividend: 40 yen per share (+10 yen YoY) holders -Full-year dividend "
+                                   "(forecast) : 90 yen per share (+15 yen YoY)", "JP") if x.status != "mention"]
+    assert [x.amount for x in extract("Given our strong capital position at the year end, the Board has recommended a final "
+                                      "ordinary dividend of 2.25 pence per share, bringing the total ordinary dividend for "
+                                      "the year to 3.37 pence per share.", "UK")] == [0.0225]
+    assert not extract("The recommended total has increased by 5 per cent from 3.21 pence per share in 2018.", "UK")
+    assert not extract("This is in addition to the interim ordinary dividend of 1.12 pence per share that was announced in "
+                       "the 2019 half year results.", "UK")
+    # a UK "full year dividend" is the final payment, not the year's total
+    assert 0.06 in [x.amount for x in extract("Barclays declares a full year dividend of 6.0p per share, resulting in a total "
+                                              "dividend of 9.0p per share for 2019 (up from 6.5p in 2018)", "UK")]
+
+
+def test_per_share_belongs_to_the_nearest_figure():
+    t = ("Foreign exchange rate Actual Average Q3-Q4 (Assumption) 1 US dollar 150.7 yen Approx. 153 yen Approx. 153 yen 1 Euro "
+         "174.7 yen Approx. 175 yen Approx. 175 yen Dividend per Share (Planned) Interim Year-end Total")
+    # the rates before the heading are no longer read; the one touching it is at most a mention, which never makes an event
+    assert all(x.status == "mention" for x in extract(t, "JP")) and len(extract(t, "JP")) <= 1

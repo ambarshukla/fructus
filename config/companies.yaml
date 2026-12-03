@@ -86,7 +86,7 @@ companies:
   - {ticker: SAP, home: [SAP, GY], cik: 1000184, name: SAP, market: DE, form: 6-K,
      windows: [[2021-01-01, 2026-12-31]],
      look_for: "One annual dividend approved at the AGM; an anniversary special in 2022",
-     coverage_note: "SAP files the board's dividend proposal with the SEC, but not the AGM's approval or the payment, which are published in Germany. Only proposals appear here."}
+     coverage_note: "SAP files the board's dividend proposal and, months later, the news that the AGM approved it; the ex-date and payment date are published only in Germany, so none of its dividends is dated here."}
   - {ticker: DB, home: [DBK, GY], cik: 1159508, name: Deutsche Bank, market: DE, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
      look_for: "Dividend resumed after several years without one",
@@ -104,8 +104,9 @@ companies:
   - {ticker: TM, home: ["7203", JT], cik: 1094517, name: Toyota Motor, market: JP, form: 6-K,
      windows: [[2022-01-01, 2026-12-31]],
      look_for: "Interim and year-end dividends; the company publishes and revises its own dividend forecast",
-     coverage_note: "Toyota's interim and year-end dividends are partly in tables fructus does not read yet, so some are missing."}
+     coverage_note: "Year-end payment dates come from Toyota's results tables; interim payment dates are not in its 6-Ks, so interims show their record date only."}
   - {ticker: SONY, home: ["6758", JT], cik: 313838, name: Sony Group, market: JP, form: 6-K,
+     retired: "3 Dec 2026: its SEC filings give dividends as forecasts and confirm payments only months later, so they could not be shown with confidence (D-038)",
      windows: [[2023-01-01, 2026-12-31]],
      look_for: "Semi-annual dividends, company forecasts, 5-for-1 split in 2024",
      splits: [{date: 2024-10-01, ratio: 5}],
