@@ -15,20 +15,21 @@ pipeline), filing pages show the stored context around each quote and link to th
 from __future__ import annotations
 
 import re
+import secrets
 import statistics
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import sec
 from .db import connect, one, rows
-from .settings import ARCHIVE_ENABLED, RAW_DIR, companies, markets
+from .settings import ARCHIVE_ENABLED, RAW_DIR, REVIEW_KEY, companies, markets
 
 STATIC = Path(__file__).parent / "static"
 app = FastAPI(title="fructus", description="Dividend lifecycles from primary filings", docs_url="/docs/api", redoc_url=None)
@@ -554,9 +555,16 @@ class Decision(BaseModel):
 
 
 @app.post("/api/review/{item_id}")
-def decide(item_id: int, d: Decision) -> dict:
+def decide(item_id: int, d: Decision, x_review_key: str = Header(default="")) -> dict:
     """Append a reviewer's decision, then run the matcher (and checks) for that company so it takes effect.
-    A later decision on the same item replaces this one; both stay on record."""
+    A later decision on the same item replaces this one; both stay on record.
+
+    A decision changes what every visitor sees, so it needs the reviewer key (D-036). Without a key configured
+    the server refuses every decision: a forgotten setting leaves the site read-only, never open."""
+    if not REVIEW_KEY:
+        raise HTTPException(403, "Review decisions are switched off on this server.")
+    if not secrets.compare_digest(x_review_key.encode(), REVIEW_KEY.encode()):
+        raise HTTPException(403, "That reviewer key is not right.")
     from .checks import run_checks
     from .matcher import match_issuer
     with db() as con:

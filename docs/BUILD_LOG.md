@@ -251,3 +251,10 @@
 - Explorer: "Full analysis →" is an outlined button next to the company's name instead of at the pane's far edge, and
   the open company in the list has an accent-tinted band, a wider accent bar and a brighter ticker and name, so it no
   longer looks like a hovered row.
+
+## 2026-12-03 (later): review decisions need a commit step and the reviewer key (D-036)
+
+- Review queue: choose a decision, then Commit decision (or Cancel); committing sends `X-Review-Key`.
+- `POST /api/review/{id}` refuses without the right key, and refuses everything when `REVIEW_KEY` is unset.
+- Host: `REVIEW_KEY` in `deploy/.env` (passed through by compose); without it the live queue is read-only.
+- Tests: `tests/test_review_key.py`; the two review tests in `test_storage.py` now send a key. 100 passing.

@@ -582,3 +582,18 @@ is useful (company pages link to it); the six long per-market sections below it 
 - Nav: Explorer · Forecasts · Calendar · Review queue · Docs.
 - **After deploying**: the 900px column clipped the six-market table (it scrolled sideways from South Korea). Text
   stays in the centred 900px column; the table card alone breaks out to the full page width.
+
+## D-036 A review decision is chosen, then committed with the reviewer key
+
+The review queue's buttons wrote straight away: one click appended a decision and re-ran the matcher, changing
+published events for every visitor, and the endpoint had no authentication. On a public site anyone could rewrite a
+company's history by accident or out of curiosity.
+
+- **Two steps.** A decision button only selects the decision. A panel then shows "Your decision: …" with
+  **Commit decision** and **Cancel**; nothing is sent before Commit.
+- **Committing needs the reviewer key** (`REVIEW_KEY` on the host, sent as `X-Review-Key`, compared in constant time).
+  Visitors can still explore every item, its evidence and the choices. The browser keeps the key for the tab only,
+  and only once the server has accepted it.
+- **Fails closed.** With no key configured the server refuses every decision ("switched off"), so a forgotten setting
+  leaves the site read-only, never open. Local development sets `REVIEW_KEY` in `.env` to decide items.
+- Not chosen: a confirm step alone (it stops accidents, not a curious visitor), and user accounts (one maintainer).

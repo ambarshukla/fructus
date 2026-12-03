@@ -1,6 +1,6 @@
 # The web app on the host. The database is the host's existing Postgres container (reached on the
 # reverse proxy's Docker network); the proxy routes the public hostname here. Values come from
-# deploy/.env, which compose reads for substitution only: the container receives just the two below.
+# deploy/.env, which compose reads for substitution only: the container receives just the three below.
 name: fructus
 
 services:
@@ -15,6 +15,8 @@ services:
     environment:
       DATABASE_URL: postgresql://fructus_web:${WEB_PASSWORD}@${PG_HOST:?set PG_HOST (the Postgres container name) in deploy/.env}:5432/fructus
       SEC_USER_AGENT: ${SEC_USER_AGENT:?set SEC_USER_AGENT in deploy/.env}
+      # committing a review decision needs this key; empty = the review queue is read-only (D-036)
+      REVIEW_KEY: ${REVIEW_KEY:-}
     mem_limit: 300m
     networks: [proxy]
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
+from fructus import app as app_module
 from fructus import db
 from fructus.app import app
 from fructus.db import rows
@@ -57,7 +58,11 @@ def test_check_constraints_reject_typos(con, world):
     con.rollback()
 
 
-def test_review_decision_link_then_change_mind(con, world):
+KEY = {"X-Review-Key": "test-key"}   # committing a decision needs the reviewer key (D-036)
+
+
+def test_review_decision_link_then_change_mind(con, world, monkeypatch):
+    monkeypatch.setattr(app_module, "REVIEW_KEY", "test-key")
     iss = world.issuer(market="UK")
     world.statement(iss, "2021-01-10", amount=0.1735, status="company_forecast")
     run = lambda: match_issuer(con, iss, None, log=lambda *a: None)  # noqa: E731
@@ -67,11 +72,11 @@ def test_review_decision_link_then_change_mind(con, world):
     [item] = rows(con, "SELECT review_id FROM review_items")
     [ev] = rows(con, "SELECT event_id FROM events")
     client = TestClient(app)
-    r = client.post(f"/api/review/{item['review_id']}", json={"decision": "link", "target_event_id": ev["event_id"]})
+    r = client.post(f"/api/review/{item['review_id']}", json={"decision": "link", "target_event_id": ev["event_id"]}, headers=KEY)
     assert r.status_code == 200, r.text
     assert float(rows(con, "SELECT amount FROM events")[0]["amount"]) == 0.1665
     # the reviewer changes their mind: it was a different dividend after all
-    r = client.post(f"/api/review/{item['review_id']}", json={"decision": "new_event"})
+    r = client.post(f"/api/review/{item['review_id']}", json={"decision": "new_event"}, headers=KEY)
     assert r.status_code == 200, r.text
     evs = rows(con, "SELECT event_id, amount FROM events ORDER BY event_id")
     assert [e["amount"] for e in evs] == [0.1735, 0.1665]
@@ -80,7 +85,8 @@ def test_review_decision_link_then_change_mind(con, world):
     assert len(rows(con, "SELECT * FROM review_decisions")) == 2
 
 
-def test_review_rejects_a_link_to_another_company(con, world):
+def test_review_rejects_a_link_to_another_company(con, world, monkeypatch):
+    monkeypatch.setattr(app_module, "REVIEW_KEY", "test-key")
     a, b = world.issuer("AAA", market="UK"), world.issuer("BBB", market="UK")
     world.statement(a, "2021-01-10", amount=0.17, status="company_forecast")
     world.statement(b, "2021-01-10", amount=0.30, pay="2021-02-01")
@@ -90,7 +96,7 @@ def test_review_rejects_a_link_to_another_company(con, world):
     match_issuer(con, a, None, log=lambda *a: None)
     [item] = rows(con, "SELECT review_id FROM review_items")
     other = rows(con, "SELECT event_id FROM events WHERE issuer_id=%s", (b["issuer_id"],))[0]["event_id"]
-    r = TestClient(app).post(f"/api/review/{item['review_id']}", json={"decision": "link", "target_event_id": other})
+    r = TestClient(app).post(f"/api/review/{item['review_id']}", json={"decision": "link", "target_event_id": other}, headers=KEY)
     assert r.status_code == 422
 
 

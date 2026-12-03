@@ -5,6 +5,16 @@
 <title>fructus · review queue</title>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/common.js"></script>
+<style>
+  button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  /* the second step: a chosen decision waits here until it is committed or cancelled */
+  .confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; padding: 8px 12px;
+    border: 1px solid var(--accent); border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .confirm input { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--text-primary); width: 180px; }
+  .confirm .msg { font-size: 12.5px; }
+  .confirm .msg.err { color: var(--critical); }
+</style>
 </head>
 <body>
 <div id="nav"></div>
@@ -14,8 +24,10 @@
     or the LLM's quote can't be found in it; nothing the LLM extracts reaches a dividend event unless a reviewer accepts it.
     <b>Match</b>: a statement could belong to an existing dividend but the matcher is not confident enough to link it
     automatically (several candidates, a revised amount, or a conflict with a dividend already paid).
-    Decisions are appended, never overwritten: deciding again replaces the decision in force and both stay on record.
-    The company's events update as soon as you decide.</p>
+    Decisions are appended, never overwritten: deciding again replaces the decision in force and both stay on record.</p>
+  <div class="note" style="margin-bottom:14px">Choosing a decision only selects it. <b>Commit decision</b> applies it, and the
+    company's events update at once, so committing needs the maintainer's reviewer key. Without it you can still explore
+    every item, open its evidence and try the choices.</div>
   <div class="controls">
     <button data-s="open" class="primary">Open</button><button data-s="decided">Decided</button><button data-s="all">All</button>
     &nbsp;<select id="kind"><option value="all">all kinds</option><option value="match">match</option><option value="extraction">extraction</option></select>
@@ -27,7 +39,15 @@
 <script>
 $("#nav").innerHTML = nav("/review");
 $("#foot").innerHTML = FOOTER;
-let mode = "open";
+let mode = "open", items = [];
+const redo = new Set();      // decided items reopened with "decide again"
+const staged = new Map();    // item id -> { decision, target }: chosen, not yet committed
+const LABEL = { accept_rule: "Rules are right", accept_llm: "LLM is right", reject_both: "Both wrong",
+  new_event: "A new dividend", ignore: "Not a dividend fact: ignore" };
+const labelOf = (s) => (s.decision === "link" ? `Same dividend: link to #${s.target}` : LABEL[s.decision]);
+// the key is kept for this browser tab only, and only after the server has accepted it
+const savedKey = () => sessionStorage.getItem("reviewKey") || "";
+
 document.querySelectorAll("[data-s]").forEach((b) => (b.onclick = () => {
   mode = b.dataset.s;
   document.querySelectorAll("[data-s]").forEach((x) => x.classList.toggle("primary", x === b));
@@ -43,12 +63,18 @@ function stmt(s) {
     <a href="/filing/${s.accession}#s${s.id}" style="font-size:12px">see it in the filing →</a></div>`;
 }
 
+// a decision button: pressed while it is the staged choice for its item
+function choice(id, decision, label, target) {
+  const s = staged.get(id), on = s && s.decision === decision && (decision !== "link" || s.target === target);
+  return `<button data-id="${id}" data-d="${decision}"${target ? ` data-t="${target}"` : ""} aria-pressed="${on ? "true" : "false"}">${label}</button>`;
+}
+
 function ev(c) {
   return `<div style="margin:6px 0;padding:6px 8px;border:1px solid var(--border);border-radius:6px">
     <div><a href="/company/${c.ticker}"><b>event #${c.id}</b></a> · ${c.amount != null ? money(c.amount, c.currency) : "no amount"} · ${esc(c.kind)}
       · <span class="pill ${c.status}">${esc(c.status)}</span> <span class="muted">score ${c.score ?? "—"} · ${esc(c.why || "")}</span></div>
     <div class="mono muted">ex ${c.ex_date ?? "—"} · record ${c.record_date ?? "—"} · pay ${c.pay_date ?? "—"} · first seen ${c.first_seen}</div>
-    ${c.id && !c.decided ? `<button data-id="${c.review_id}" data-d="link" data-t="${c.id}">Same dividend: link to #${c.id}</button>` : ""}</div>`;
+    ${c.id && !c.decided ? choice(c.review_id, "link", `Same dividend: link to #${c.id}`, c.id) : ""}</div>`;
 }
 
 function decidedBadge(it) {
@@ -57,17 +83,25 @@ function decidedBadge(it) {
     <button data-redo="${it.id}" style="font-size:12px">decide again</button>`;
 }
 
+function confirmPanel(it) {
+  const s = staged.get(it.id);
+  if (!s) return "";
+  return `<div class="confirm" data-panel="${it.id}">Your decision: <b>${esc(labelOf(s))}</b>
+    ${savedKey() ? "" : `<input type="password" data-key="${it.id}" placeholder="Reviewer key" autocomplete="off">`}
+    <button class="primary" data-commit="${it.id}">Commit decision</button>
+    <button data-cancel="${it.id}">Cancel</button><span class="msg"></span></div>`;
+}
+
 function card(it) {
+  const open = !it.decision || redo.has(it.id);
   const head = `<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap">
       <div><span class="badge">${it.kind}</span> <a class="mono" href="/company/${it.ticker}"><b>${it.ticker}</b></a>
         ${it.accession ? `· ${it.filing_date} · ${esc(formLabel(it.form, it.title))} · <a href="/filing/${it.accession}"><b>view source</b></a>
         · <a href="${it.url}" target="_blank" rel="noopener">SEC ↗</a>` : ""}</div>
-      <div>${it.decision && !redo.has(it.id) ? decidedBadge(it) : it.kind === "extraction" ?
-        `<button data-id="${it.id}" data-d="accept_rule">Rules are right</button>
-         <button data-id="${it.id}" data-d="accept_llm">LLM is right</button>
-         <button data-id="${it.id}" data-d="reject_both">Both wrong</button>` :
-        `<button data-id="${it.id}" data-d="new_event">A new dividend</button>
-         <button data-id="${it.id}" data-d="ignore">Not a dividend fact: ignore</button>`}</div></div>
+      <div>${!open ? decidedBadge(it) : it.kind === "extraction"
+        ? ["accept_rule", "accept_llm", "reject_both"].map((d) => choice(it.id, d, LABEL[d])).join(" ")
+        : ["new_event", "ignore"].map((d) => choice(it.id, d, LABEL[d])).join(" ")}</div></div>
+    ${confirmPanel(it)}
     <div style="margin:6px 0;color:var(--warning)">⚠ ${esc(it.reason)}</div>`;
   if (it.kind === "extraction") {
     const rule = it.statements.filter((s) => s.method === "rule"), llm = it.statements.filter((s) => s.method === "llm");
@@ -75,28 +109,48 @@ function card(it) {
       <div class="stmt"><div><h3>Rules (${rule.length})</h3>${rule.map(stmt).join("") || '<span class="muted">nothing</span>'}</div>
         <div><h3>LLM (${llm.length})</h3>${llm.map(stmt).join("") || '<span class="muted">nothing</span>'}</div></div></div>`;
   }
-  const open = !it.decision || redo.has(it.id);
   return `<div class="card" style="margin-bottom:12px">${head}
     <div class="stmt"><div><h3>The statement</h3>${it.statements.map(stmt).join("")}</div>
       <div><h3>Candidate events (${it.candidates.length})</h3>${it.candidates.map((c) => ev({ ...c, review_id: it.id, decided: !open })).join("")
         || '<span class="muted">none: nothing unpaid was known at that date</span>'}</div></div></div>`;
 }
 
-const redo = new Set();
+function commit(id) {
+  const panel = document.querySelector(`[data-panel="${id}"]`), msg = panel.querySelector(".msg");
+  const input = panel.querySelector("[data-key]"), key = savedKey() || (input ? input.value.trim() : "");
+  if (!key) { msg.className = "msg err"; msg.textContent = "Committing needs the reviewer key."; return; }
+  const s = staged.get(id), body = { decision: s.decision };
+  if (s.decision === "link") body.target_event_id = s.target;
+  panel.querySelectorAll("button").forEach((b) => (b.disabled = true));
+  msg.className = "msg"; msg.textContent = "Committing…";
+  fetch(`/api/review/${id}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Review-Key": key }, body: JSON.stringify(body) })
+    .then((r) => r.json().then((j) => ({ ok: r.ok, status: r.status, j })))
+    .then(({ ok, status, j }) => {
+      if (ok) { sessionStorage.setItem("reviewKey", key); staged.delete(id); redo.delete(id); return load(); }
+      if (status === 403) sessionStorage.removeItem("reviewKey");
+      render();   // the key field comes back if the key was refused
+      const m = document.querySelector(`[data-panel="${id}"] .msg`);
+      if (m) { m.className = "msg err"; m.textContent = j.detail || `Not committed (HTTP ${status}).`; }
+    })
+    .catch(() => { render(); });
+}
+
+function render() {
+  $("#count").textContent = `${items.length} item(s)`;
+  $("#list").innerHTML = items.map(card).join("") ||
+    `<div class="card muted">Nothing here. Run <span class="mono">python -m fructus.pipeline llm</span> to send hard cases to the local model.</div>`;
+  document.querySelectorAll("button[data-d]").forEach((b) => (b.onclick = () => {
+    staged.set(+b.dataset.id, { decision: b.dataset.d, target: b.dataset.t ? +b.dataset.t : null });
+    render();
+  }));
+  document.querySelectorAll("button[data-commit]").forEach((b) => (b.onclick = () => commit(+b.dataset.commit)));
+  document.querySelectorAll("button[data-cancel]").forEach((b) => (b.onclick = () => { staged.delete(+b.dataset.cancel); render(); }));
+  document.querySelectorAll("input[data-key]").forEach((i) => (i.onkeydown = (e) => { if (e.key === "Enter") commit(+i.dataset.key); }));
+  document.querySelectorAll("button[data-redo]").forEach((b) => (b.onclick = () => { redo.add(+b.dataset.redo); render(); }));
+}
+
 function load() {
-  api(`/api/review?status=${mode}&kind=${$("#kind").value}`).then((items) => {
-    $("#count").textContent = `${items.length} item(s)`;
-    $("#list").innerHTML = items.map(card).join("") ||
-      `<div class="card muted">Nothing here. Run <span class="mono">python -m fructus.pipeline llm</span> to send hard cases to the local model.</div>`;
-    document.querySelectorAll("button[data-d]").forEach((b) => (b.onclick = () => {
-      b.disabled = true;
-      const body = { decision: b.dataset.d };
-      if (b.dataset.t) body.target_event_id = +b.dataset.t;
-      fetch(`/api/review/${b.dataset.id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
-        .then((r) => { redo.delete(+b.dataset.id); return r.ok ? load() : r.json().then((e) => alert(e.detail)); });
-    }));
-    document.querySelectorAll("button[data-redo]").forEach((b) => (b.onclick = () => { redo.add(+b.dataset.redo); load(); }));
-  });
+  return api(`/api/review?status=${mode}&kind=${$("#kind").value}`).then((data) => { items = data; render(); });
 }
 $("#kind").onchange = load;
 load();

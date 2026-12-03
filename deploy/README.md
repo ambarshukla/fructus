@@ -49,6 +49,8 @@ How fructus runs in production (decisions D-021, D-022).
      /opt/fructus/src/deploy/setup-database.sh /tmp/fructus.dump    # prints two lines for the laptop
    echo "PROXY_NETWORK=<the proxy's Docker network>" >> /opt/fructus/src/deploy/.env
    echo 'SEC_USER_AGENT="fructus <your contact address>"' >> /opt/fructus/src/deploy/.env
+   # optional: lets you commit review decisions on the site (without it the queue is read-only, D-036)
+   echo "REVIEW_KEY=$(openssl rand -hex 16)" >> /opt/fructus/src/deploy/.env
    cd /opt/fructus/src/deploy && CODE_VERSION=$(git rev-parse --short HEAD) docker compose up -d --build
    rm /tmp/fructus.dump
    ```

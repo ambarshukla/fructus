@@ -35,6 +35,9 @@ _load_dotenv()
 SEC_USER_AGENT = os.environ.get("SEC_USER_AGENT", "fructus-research-project")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://localhost:11434")
 OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5-coder:7b")
+# A review decision changes published events, so committing one needs this key (sent as X-Review-Key).
+# Unset means locked: the public site stays read-only unless the host sets it (D-036).
+REVIEW_KEY = os.environ.get("REVIEW_KEY", "")
 
 
 def _code_version() -> str:
