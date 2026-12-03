@@ -30,12 +30,12 @@ function money(amount, ccy) {
 const KIND_COLOR = { special: "var(--series-2)", variable: "var(--series-3)" };
 const kindColor = (k) => KIND_COLOR[k] ?? "var(--series-1)";
 // "unknown" is the extractor's word for "the filing doesn't say regular, interim or final" (common outside the US);
-// on a page it reads as a defect, so it is shown as plain "dividend", as the overview already does
+// on a page it reads as a defect, so it is shown as plain "dividend", as the docs page does
 const kindLabel = (k) => (k === "unknown" ? "dividend" : k);
 const MARKET_NAME = { US: "United States", UK: "United Kingdom", DE: "Germany", FR: "France", JP: "Japan", KR: "South Korea" };
 
 function nav(active) {
-  const links = [["/", "Explorer"], ["/forecasts", "Forecasts"], ["/calendar", "Calendar"], ["/overview", "Overview"], ["/markets", "Markets"], ["/review", "Review queue"], ["/docs", "API"]];
+  const links = [["/", "Explorer"], ["/forecasts", "Forecasts"], ["/calendar", "Calendar"], ["/review", "Review queue"], ["/docs", "Docs"]];
   return `<header class="top"><a class="brand" href="/">fructus<span>dividend lifecycles from primary filings</span></a>
     <nav>${links.map(([h, t]) => `<a href="${h}" class="${h === active ? "on" : ""}">${t}</a>`).join("")}</nav></header>`;
 }
