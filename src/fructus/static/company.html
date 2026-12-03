@@ -73,7 +73,7 @@ api(`/api/companies/${ticker}`).then((d) => {
   $("#title").innerHTML = `<span class="mono" style="font-size:20px">${c.ticker}</span> ${esc(c.name)}`;
   $("#lookfor").textContent = "Why it's here: " + c.look_for;
   $("#marketnote").innerHTML = `<b>${esc(m.name)}:</b> ${esc(m.who_decides)} <span class="muted">Ex-date rule:</span>
-    ${esc(m.ex_date_rule[m.ex_date_rule.length - 1].rule)}. <a href="/markets">Compare markets →</a>`;
+    ${esc(m.ex_date_rule[m.ex_date_rule.length - 1].rule)}. <a href="/docs#markets">Compare markets →</a>`;
   const dates = d.events.flatMap((e) => [e.first_seen, e.pay_date, e.ex_date]).filter(Boolean).sort();
   const today = iso(new Date());
   range = { lo: toD(dates[0] || today), hi: toD([dates[dates.length - 1] || today, today].sort()[1]) };

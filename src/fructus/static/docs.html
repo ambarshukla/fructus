@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fructus · docs</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/common.js"></script>
+<style>
+  .doc { max-width: 900px; }
+  .doc ul.tour { margin: 0; padding-left: 18px; } .doc ul.tour li { margin: 6px 0; }
+  .doc ol.steps { margin: 0; padding-left: 20px; } .doc ol.steps li { margin: 5px 0; }
+  details { margin: 8px 0; } details > summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  details[open] > summary { margin-bottom: 6px; }
+  details .card h3 { margin: 12px 0 4px; font-size: 13.5px; } details .card h3:first-child { margin-top: 0; }
+</style>
+</head>
+<body>
+<div id="nav"></div>
+<main class="doc">
+  <h1>Docs</h1>
+  <p class="sub">fructus rebuilds each dividend from the documents companies file with the US SEC (8-K, 10-Q, 10-K, and the
+    6-K announcements foreign issuers furnish). Every dividend keeps its history: announced, amended, cancelled, and which filing said so.</p>
+  <div class="tiles" id="tiles"></div>
+
+  <h2>Start here</h2>
+  <div class="card"><ul class="tour">
+    <li><b>Declared, then cancelled:</b> HSBC's $0.21 interim, withdrawn at the regulator's request two weeks before payment.
+      Replay it <a href="/company/HSBC?as_of=2020-03-15">as known on 15 Mar 2020</a> → <a href="/company/HSBC?as_of=2020-04-02">2 Apr 2020</a>.
+      Also <a href="/company/BCS?as_of=2020-04-02">Barclays</a>, <a href="/company/LYG">Lloyds</a>.</li>
+    <li><b>Splits are not cuts:</b> NVIDIA went from $0.04 to $0.01 after a 10-for-1 split. <a href="/company/NVDA">NVIDIA →</a></li>
+    <li><b>Specials on a rising regular:</b> Costco's spring raises and occasional large specials. <a href="/company/COST">Costco →</a></li>
+    <li><b>Proposed, then voted:</b> in France and Germany the AGM decides the amount. <a href="/company/SNY">Sanofi →</a></li>
+    <li><b>Suspended:</b> Boeing in 2020; Intel cut in 2023 and suspended in 2024. <a href="/company/BA">Boeing →</a> · <a href="/company/INTC">Intel →</a></li>
+    <li><b>A person decides</b> where the extractors disagree or the matcher isn't sure. <a href="/review">Review queue →</a></li>
+  </ul></div>
+
+  <h2>How it works</h2>
+  <div class="card"><ol class="steps">
+    <li><b>Fetch</b> each company's filings from SEC EDGAR, plus its XBRL financial data.</li>
+    <li><b>Extract</b> dividend statements with rules and a local LLM; where they disagree, the statement goes to review.</li>
+    <li><b>Match</b> each statement once, in the order it became public: linked to an existing dividend, made a new one, or sent to a person. Nothing is deleted and rebuilt.</li>
+    <li><b>Check and forecast:</b> automated checks on every company page (dates, amounts, XBRL totals), and naive forecasts scored by a
+      point-in-time backtest on the <a href="/forecasts">Forecasts</a> page.</li>
+  </ol>
+  <details><summary>How each statement was matched</summary>
+    <div style="overflow-x:auto"><table id="matching"><thead><tr><th>Outcome</th><th>Rule</th><th class="num">Statements</th></tr></thead><tbody></tbody></table></div>
+  </details></div>
+
+  <h2 id="markets">Markets</h2>
+  <p class="sub">Who decides, when the amount becomes final and how the ex-date is set differ by market. These rules drive the derived
+    ex-dates and the ex-date checks. Rules marked <span class="badge warn">unverified</span> are not yet checked against the cited rulebook.</p>
+  <div class="card" style="overflow-x:auto"><table id="cmp" style="table-layout:fixed;min-width:960px"></table></div>
+  <div id="detail" style="margin-top:8px"></div>
+
+  <p class="muted" style="font-size:12.5px;margin-top:22px">JSON API: <a href="/docs/api">/docs/api</a></p>
+  <div id="foot"></div>
+</main>
+<script>
+$("#nav").innerHTML = nav("/docs");
+$("#foot").innerHTML = FOOTER;
+const n = (x) => (x ?? 0).toLocaleString();
+
+api("/api/status").then((st) => {
+  $("#tiles").innerHTML = [[st.filings, "filings scanned"], [st.events, "dividend events"], [st.review_open, "awaiting review"]]
+    .map(([v, k]) => `<div class="tile"><div class="v">${n(v)}</div><div class="k">${k}</div></div>`).join("");
+  const OUT = { linked: "linked to an existing dividend", created: "a new dividend", review: "sent to a person", policy: "a suspension (policy)",
+    historical: "a past dividend, only quoted", ignored: "no usable fact (e.g. undated mention)" };
+  $("#matching tbody").innerHTML = st.matching.map((m) => `<tr><td>${OUT[m.outcome] ?? esc(m.outcome)}</td>
+    <td class="mono">${esc(m.rule)}</td><td class="num">${n(m.n)}</td></tr>`).join("") || `<tr><td colspan=3 class="muted">Nothing matched yet.</td></tr>`;
+});
+
+Promise.all([api("/api/markets"), api("/api/companies")]).then(([ms, cos]) => {
+  const keys = Object.keys(ms);
+  const status = (m) => `<span class="badge ${m.status === "verified" ? "good" : "warn"}">${esc(m.status)}</span>`;
+  const row = (label, f) => `<tr><th style="position:static">${label}</th>${keys.map((k) => `<td>${f(ms[k], k)}</td>`).join("")}</tr>`;
+  const flow = (arr) => `<div class="flow">${(arr || []).map((s) => `<span class="step">${esc(s)}</span>`).join('<span class="arr">→</span>')}</div>`;
+  const known = (v) => v === true ? `<span class="badge good">yes</span>` : v === false ? `<span class="badge crit">no: forecast only</span>`
+    : `<span class="badge warn" style="display:inline-block;white-space:normal;line-height:1.35">${esc(v)}</span>`;
+  $("#cmp").innerHTML = `<thead><tr><th></th>${keys.map((k) => `<th>${esc(ms[k].name)}</th>`).join("")}</tr></thead><tbody>
+    ${row("Who decides", (m) => esc(m.who_decides))}
+    ${row("Frequency", (m) => esc(m.typical_frequency))}
+    ${row("Sequence", (m) => flow(m.sequence))}
+    ${row("Ex-date rule (current)", (m) => esc(m.ex_date_rule[m.ex_date_rule.length - 1].rule))}
+    ${row("Amount final before ex-date?", (m) => known(m.amount_known_before_ex))}
+    ${row("Status", status)}
+    ${row("Companies here", (m, k) => cos.filter((c) => c.market === k).map((c) => `<a href="/company/${c.ticker}" class="mono">${c.ticker}</a>`).join(" "))}
+  </tbody>`;
+  // the long per-market notes stay folded: the table above answers most questions
+  $("#detail").innerHTML = keys.map((k) => {
+    const m = ms[k];
+    return `<details><summary>${esc(m.name)} in detail ${status(m)}</summary><div class="card">
+        <div><b>Currency:</b> ${esc(m.currency)}</div>
+        ${m.sequence_before_2023 ? `<h3>Before the 2023 reform</h3>${flow(m.sequence_before_2023)}<h3>After</h3>${flow(m.sequence)}` : ""}
+        <h3>Ex-date rule history</h3>
+        <table><tr><th>From</th><th>To</th><th>Rule</th></tr>${m.ex_date_rule.map((r) => `<tr><td class="mono">${r.from}</td><td class="mono">${r.to ?? "now"}</td><td>${esc(r.rule)}</td></tr>`).join("")}</table>
+        <h3>Things that trip people up</h3><ul>${m.quirks.map((q) => `<li>${esc(q)}</li>`).join("")}</ul>
+        ${m.evidence ? `<h3>Evidence from filings</h3><ul>${m.evidence.map((e) => `<li><b>${esc(e.filing)}:</b> ${esc(e.says)}</li>`).join("")}</ul>` : ""}
+        <div class="muted" style="font-size:12px">Sources to check: ${m.sources.map(esc).join("; ")}</div>
+      </div></details>`;
+  }).join("");
+});
+</script>
+</body>
+</html>

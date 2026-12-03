@@ -239,3 +239,10 @@
   then the box rebuild so the deployed commit matches main (no page changed).
 - Deployed. The live forecasts page then showed a false KB cut (2,190 -> 500); fixed in the follow-up: a first-year
   top-up is told by the same slot a year later being well above the ordinary quarter. Production: `predict` only.
+
+## 2026-12-03: one Docs page (D-035)
+
+- Overview and Markets merged into `/docs`; FastAPI's API page moved to `/docs/api`; old addresses redirect.
+- Duplicates dropped (company cards: Explorer; accuracy: Forecasts), with `/api/accuracy`. Per-market detail and the
+  matching table are folded so the page reads in one screen.
+- Tests: `tests/test_pages.py` (pages, redirects, nav). No migration, no data step: a deploy is the box rebuild only.

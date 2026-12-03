@@ -170,7 +170,7 @@ First replay: 1,616 statements; 477 linked, 311 events created, 49 suspensions, 
 16 are "cancellations" that are really share cancellations or buybacks (which v1 had applied
 automatically as dividend cancellations), 9 are approvals of an annual total against a quarterly
 interim, and 4 are genuine revisions (a forecast later declared at a different amount).
-Those are the numbers of the first replay. The current ones are on the site's overview page ("How each
+Those are the numbers of the first replay. The current ones are on the site's docs page ("How each
 statement was matched") and in the review queue.
 
 ## D-019 A paid dividend is closed
@@ -565,3 +565,18 @@ The three small items D-033 left open, each a case of reading too little or too 
   last top-up) failed and the live page showed a cut 2,190 -> 500. The year's total was flat (2,940 vs 2,950). A top-up
   now comes back if the same slot a year later is well above the ordinary quarter (over 1.5 times); Shell's 2020 cut
   stays down and still counts. Only BP, GE, Shell and Intel's cuts remain; risk backtest 48/68/15/297.
+
+## D-035 One Docs page instead of Overview, Markets and the API tab
+
+The nav had seven tabs. Read as a visitor: Explorer, Forecasts, Calendar and Review queue are the tools; Overview and
+Markets were mostly explanation, and long. Overview repeated two other pages (company cards by market are the Explorer's
+sidebar; backtest accuracy is the Forecasts page) around its useful part, the guided examples. Markets' comparison table
+is useful (company pages link to it); the six long per-market sections below it were most of its length.
+
+- **One `/docs` page**: what this is (three counts), the guided examples one line each, how it works in four steps
+  (the matching table folded), and the markets table with each market's detail folded.
+- **Dropped**: Overview's company cards and accuracy table, and `/api/accuracy`, which only that table read.
+- **FastAPI's API reference moves to `/docs/api`** (ReDoc off): it is for developers, so it leaves the nav and gets one
+  line at the foot of the Docs page. `/openapi.json` is unchanged.
+- **Old addresses redirect** (301): `/overview` to `/docs`, `/markets` to `/docs#markets`.
+- Nav: Explorer · Forecasts · Calendar · Review queue · Docs.
