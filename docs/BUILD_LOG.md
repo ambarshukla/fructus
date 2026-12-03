@@ -258,3 +258,13 @@
 - `POST /api/review/{id}` refuses without the right key, and refuses everything when `REVIEW_KEY` is unset.
 - Host: `REVIEW_KEY` in `deploy/.env` (passed through by compose); without it the live queue is read-only.
 - Tests: `tests/test_review_key.py`; the two review tests in `test_storage.py` now send a key. 100 passing.
+
+## 2026-12-03 (evening): Korean dividend notices (D-037)
+
+- Ground truth gathered for the six weakest issuers (issuers' IR pages, Sony's 20-Fs, SAP's own table); KB and Shinhan
+  already matched it. POSCO (0 events), Sony, Toyota and SAP did not.
+- POSCO: `rules.extract_kr_resolutions` reads its dividend-notice 6-Ks; subsidiary notices skipped. 16 events.
+- Rehearsed on fructus_r25 (copy of production): `reference reextract match compare checks predict` -> +16 PKX events,
+  347 -> 363; nothing else changed; 11 open review items and 25 warnings before and after.
+- Production sequence: `reference reextract match compare checks predict` (no migration), then the box rebuild
+  (config text changed).
