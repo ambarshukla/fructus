@@ -246,3 +246,5 @@
 - Duplicates dropped (company cards: Explorer; accuracy: Forecasts), with `/api/accuracy`. Per-market detail and the
   matching table are folded so the page reads in one screen.
 - Tests: `tests/test_pages.py` (pages, redirects, nav). No migration, no data step: a deploy is the box rebuild only.
+- Deployed (box 3e0c7db). The live screenshot showed the markets table clipped at the South Korea column: the
+  table card now breaks out of the 900px text column to the full page width, and long status badges wrap.

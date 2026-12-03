@@ -580,3 +580,5 @@ is useful (company pages link to it); the six long per-market sections below it 
   line at the foot of the Docs page. `/openapi.json` is unchanged.
 - **Old addresses redirect** (301): `/overview` to `/docs`, `/markets` to `/docs#markets`.
 - Nav: Explorer · Forecasts · Calendar · Review queue · Docs.
+- **After deploying**: the 900px column clipped the six-market table (it scrolled sideways from South Korea). Text
+  stays in the centred 900px column; the table card alone breaks out to the full page width.
